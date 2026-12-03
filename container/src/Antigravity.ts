@@ -13,6 +13,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runManagedStep } from "./ManagedStep.ts"
 import { antigravityToolAliases } from "../../src/Protocol/Native.ts"
+import { antigravityToolSchema } from "./AntigravityToolSchema.ts"
 
 const processLayer = NodeChildProcessSpawner.layer.pipe(
 	Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
@@ -129,7 +130,10 @@ export const runAntigravityStep = async (
 					},
 					signal,
 				),
-			antigravityToolAliases(step.tools),
+			antigravityToolAliases(step.tools).map((tool) => ({
+				...tool,
+				parameters: antigravityToolSchema(tool.parameters),
+			})),
 		)
 	} finally {
 		await rm(home, { recursive: true, force: true })
