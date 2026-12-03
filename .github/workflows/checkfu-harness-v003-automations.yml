@@ -1,0 +1,33 @@
+name: Verify Checkfu Automations with harnesses 0.0.3
+
+on:
+  push:
+    branches: [verify/checkfu-harness-v003-automations]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  automations:
+    name: Verify the Checkfu Automation journeys
+    runs-on: ubuntu-latest
+    timeout-minutes: 34
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - name: Run the registered Automation journeys
+        working-directory: checkfu
+        timeout-minutes: 24
+        env:
+          CHECKFU_LOG_DOCKER_READINESS: "1"
+          CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
+        run: bun run verify harness-automations
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verification-harness-automations
+          path: ${{ runner.temp }}/verification/
+          include-hidden-files: true
