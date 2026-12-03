@@ -6,7 +6,7 @@
       "name": "@checkfu/cloudflare-harnesses",
       "dependencies": {
         "@checkfu/deepseek-durable-objects": "0.0.3",
-        "@checkfu/integrations": "https://codeload.github.com/checkfu/integrations/tar.gz/181acf8478b8d6850d5a82ef973ecb166eaa63da",
+        "@checkfu/integrations": "https://codeload.github.com/checkfu/integrations/tar.gz/c3fd381d831bcf8df1fe8ef2e5a8b1bb291f50c6",
         "@checkfu/sdk": "0.0.2",
         "@cloudflare/computer": "0.11.4",
         "@cloudflare/workers-types": "5.20261118.1",
@@ -182,7 +182,7 @@
 
     "@checkfu/deepseek-durable-objects": ["@checkfu/deepseek-durable-objects@0.0.3", "", { "dependencies": { "@deepseek-ai/cordis": "4.1.0", "@deepseek-ai/dsh-agent": "0.2.2-rc.5", "@deepseek-ai/dsh-agent-loop": "0.2.2-rc.5", "@deepseek-ai/dsh-llm": "0.2.2-rc.5", "@deepseek-ai/dsh-llm-deepseek": "0.2.2-rc.5", "@deepseek-ai/dsh-session": "0.2.2-rc.5", "@deepseek-ai/dsh-session-persistence": "0.2.2-rc.5", "@deepseek-ai/dsh-session-projection": "0.2.2-rc.5", "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.5", "@deepseek-ai/dsh-tool-executor-native": "0.2.2-rc.5", "@deepseek-ai/dsh-tools": "0.2.2-rc.5", "effect": "4.1.7", "eventsource-parser": "3.1.1" } }, "sha512-fhlVusCKGQhwJ8RzEX8p/NQsx5x+pA6bT1BdKT9SDuElLRzae4CMajxcbJuEaVNQMll+0Ip1DupKsSc5fH4+Nw=="],
 
-    "@checkfu/integrations": ["@checkfu/integrations@https://codeload.github.com/checkfu/integrations/tar.gz/181acf8478b8d6850d5a82ef973ecb166eaa63da", {}, "sha512-55+0BItNQOP+WrBk7yh7eH5Ei6lqEK3fhekCWztvEwztEcG8bE7luh8C7NNOyJ0N6K7a8JiOndSxOFr+DLt40w=="],
+    "@checkfu/integrations": ["@checkfu/integrations@https://codeload.github.com/checkfu/integrations/tar.gz/c3fd381d831bcf8df1fe8ef2e5a8b1bb291f50c6", {}, "sha512-mmxKB+/Ve9oWIV0E0HWKWuEtxaoQNjnauH7p68d7ny8xgi8oWTrbmrw950pmGv1akFWh2+fIqNOA3e+QuT6daA=="],
 
     "@checkfu/sdk": ["@checkfu/sdk@0.0.2", "", { "dependencies": { "effect": "4.1.7" } }, "sha512-cB1TG7ZDmnZejEdbow37OtCaUKalhPbINBhuJAnOepbVaUzyqKOxX9zyUBW5b8W0L6Vmqu1eiFWx3J8bA09XAg=="],
 

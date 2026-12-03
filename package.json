@@ -91,7 +91,7 @@
 	},
 	"dependencies": {
 		"@checkfu/deepseek-durable-objects": "0.0.3",
-		"@checkfu/integrations": "https://codeload.github.com/checkfu/integrations/tar.gz/181acf8478b8d6850d5a82ef973ecb166eaa63da",
+		"@checkfu/integrations": "https://codeload.github.com/checkfu/integrations/tar.gz/c3fd381d831bcf8df1fe8ef2e5a8b1bb291f50c6",
 		"@checkfu/sdk": "0.0.2",
 		"@cloudflare/computer": "0.11.4",
 		"@cloudflare/workers-types": "5.20261118.1",
