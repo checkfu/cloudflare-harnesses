@@ -37,12 +37,12 @@ runs:
         manifest = Path("checkfu/package.json")
         lock = Path("checkfu/bun.lock")
         catalog = json.loads(manifest.read_text())["workspaces"]["catalog"]
-        original = catalog["@checkfu/cloudflare-harnesses"]
-        dependency = "file:" + sys.argv[1] + "/checkfu-cloudflare-harnesses-0.0.1.tgz"
-        for file in (manifest, lock):
+        original = catalog["@checkfu/cloudflare-harnesses"].removeprefix("file:")
+        dependency = sys.argv[1] + "/checkfu-cloudflare-harnesses-0.0.1.tgz"
+        for file, expected in ((manifest, 1), (lock, 2)):
             source = file.read_text()
-            if source.count(original) != 1:
-                raise SystemExit(f"Expected one harness pin in {file}")
+            if source.count(original) != expected:
+                raise SystemExit(f"Expected {expected} references to the harness archive in {file}")
             file.write_text(source.replace(original, dependency))
         PY
         git -C checkfu add -A
