@@ -5,6 +5,7 @@ import {
 	openApiToolsets,
 } from "../Protocol/Connectors.ts"
 import type { AgentTool, OpenApiToolset } from "../Protocol/Connectors.ts"
+import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
 import type { Extension } from "@earendil-works/pi-durable"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -566,3 +567,23 @@ export const makeSessionMcp = (options: {
 }
 
 export type SessionMcp = ReturnType<typeof makeSessionMcp>
+
+export const durableSessionMcp = (
+	storage: WorkerObjectState["storage"],
+	vault: Parameters<typeof vaultsOver>[0],
+	authorize: Parameters<typeof vaultsOver>[2],
+) =>
+	async (
+		session: string,
+		admittedTurn: () => number,
+		agentTools: () => ReadonlyArray<AgentTool>,
+	): Promise<SessionMcp> =>
+		makeSessionMcp({
+			kv: {
+				get: (key) => storage.kv.get<string>(key),
+				put: (key, value) => { storage.kv.put(key, value) },
+			},
+			vaults: vaultsOver(vault, session, authorize),
+			admittedTurn,
+			agentTools,
+		})

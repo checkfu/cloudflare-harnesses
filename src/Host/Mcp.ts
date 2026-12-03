@@ -11,5 +11,5 @@ export type {
 	McpListOutcome,
 	McpToolDescriptor,
 } from "../Pi/PiMcpTypes.ts"
-export { makeSessionMcp, vaultsOver } from "../Pi/PiMcpSession.ts"
+export { durableSessionMcp, makeSessionMcp, vaultsOver } from "../Pi/PiMcpSession.ts"
 export type { SessionKv, SessionVaults, VaultMcpRemote } from "../Pi/PiMcpSession.ts"

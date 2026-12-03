@@ -36,3 +36,28 @@ export interface ModelUsageRecorder {
 	readonly begin: (input: BeginUsageInput) => Promise<void>
 	readonly settle: (input: SettleUsageInput) => Promise<void>
 }
+
+export const makeModelUsageRecorder = (ledger: {
+	readonly begin: (
+		input: BeginUsageInput,
+	) => Promise<typeof ModelUsageCalls.beginModelUsage.result.Type>
+	readonly settle: (
+		input: SettleUsageInput,
+	) => Promise<typeof ModelUsageCalls.settleModelUsage.result.Type>
+}): ModelUsageRecorder => ({
+	begin: async (input) => {
+		const receipt = await ledger.begin(input)
+		if (!receipt.ok) {
+			if (receipt.stop_reason !== undefined) {
+				throw new ModelSpendRefused({ reason: receipt.stop_reason })
+			}
+			throw new Error("Model usage admission refused.")
+		}
+	},
+	settle: async (input) => {
+		const receipt = await ledger.settle(input)
+		if (!receipt.ok) {
+			throw new Error("Model usage settlement refused.")
+		}
+	},
+})

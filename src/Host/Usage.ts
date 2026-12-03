@@ -1,4 +1,4 @@
-export { ModelSpendRefused, ModelUsageCalls } from "../Pi/ModelUsageCalls.ts"
+export { ModelSpendRefused, ModelUsageCalls, makeModelUsageRecorder } from "../Pi/ModelUsageCalls.ts"
 export type {
 	BeginUsageInput,
 	ModelUsageRecorder,

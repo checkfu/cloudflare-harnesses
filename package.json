@@ -14,6 +14,10 @@
 			"types": "./dist/Protocol/CustomHarness.d.ts",
 			"import": "./dist/Protocol/CustomHarness.js"
 		},
+		"./custom-harness/endpoint": {
+			"types": "./dist/Protocol/CustomEndpoint.d.ts",
+			"import": "./dist/Protocol/CustomEndpoint.js"
+		},
 		"./native-protocol": {
 			"types": "./dist/Protocol/Native.d.ts",
 			"import": "./dist/Protocol/Native.js"
