@@ -514,131 +514,169 @@ export const meteredModelStream = (
 			}
 		},
 		async pull(controller) {
+			// Codex can invoke the tool and close its stream before response.completed.
+			// Keep the finished call and subsequent frames private until usage is settled.
+			const toolTail: Array<Uint8Array> = []
+			let toolTailBytes = 0
+			const holdToolFrame = (bytes: Uint8Array) => {
+				toolTailBytes += bytes.byteLength
+				if (toolTailBytes > MAX_NATIVE_REQUEST_BYTES) {
+					throw new Error("The provider sent an oversized stream tail.")
+				}
+				toolTail.push(bytes)
+			}
 			try {
-				if (!options.active()) {
-					throw new Error("The engine step has ended.")
-				}
-				const next = await nextFrame()
-				if (cancelled) {
-					return
-				}
-				if (!options.active()) {
-					throw new Error("The engine step has ended.")
-				}
-				if (next === undefined) {
-					await settle()
-					if (!cancelled) {
-						stop()
-						controller.close()
+				for (;;) {
+					if (!options.active()) {
+						throw new Error("The engine step has ended.")
 					}
-					return
-				}
-				const { frame, bytes } = next
-				const event = eventFrom(frame)
-				if (event === "done" && isChatCompletion) {
-					await publishTerminal(
-						controller,
-						[bytes],
-						undefined,
-						chatFailed ? undefined : { type: "normal" },
-					)
-					return
-				}
-				if (event !== undefined && event !== "done") {
-					options.event?.(event)
-					const type = event["type"]
-					providerFailed ||= type === "error"
-					const part = event["message"]
-					if (isChatCompletion && observeChatFrame(event)) {
-						await finishChat(controller, bytes, event)
+					const next = await nextFrame()
+					if (cancelled) {
 						return
 					}
-					if (type === "message_start" && isObject(part)) {
-						messageStarted = true
-						usage = isObject(part["usage"]) ? part["usage"] : {}
-						sawTerminalDelta = false
-						terminalOutput = undefined
+					if (!options.active()) {
+						throw new Error("The engine step has ended.")
 					}
-					if (type === "message_delta") {
-						observeMessageDelta(event)
-						const delta = event["delta"]
-						if (provider === "anthropic" && messageStarted && !providerFailed && isObject(delta)) {
-							const reason = delta["stop_reason"]
-							if (reason === "refusal" || reason === "sensitive") {
-								await finishMessagesTerminal(controller, bytes, refusalEnding())
-								return
-							}
-							if (reason === "max_tokens" && options.projectOutputLimit === true) {
-								const projected = namedFrame(
-									"message_delta",
-									withFields(event, { delta: withFields(delta, { stop_reason: "end_turn" }) }),
-								)
-								await finishMessagesTerminal(controller, projected, { type: "output_limit" })
-								return
+					const event = next === undefined ? undefined : eventFrom(next.frame)
+					if (toolTail.length > 0 && (next === undefined || event === "done")) {
+						throw new Error("The provider ended the tool response before its terminal event.")
+					}
+					if (next === undefined) {
+						await settle()
+						if (!cancelled) {
+							stop()
+							controller.close()
+						}
+						return
+					}
+					const { bytes } = next
+					if (event === "done" && isChatCompletion) {
+						await publishTerminal(
+							controller,
+							[bytes],
+							undefined,
+							chatFailed ? undefined : { type: "normal" },
+						)
+						return
+					}
+					if (event !== undefined && event !== "done") {
+						options.event?.(event)
+						const type = event["type"]
+						providerFailed ||= type === "error"
+						const part = event["message"]
+						if (isChatCompletion && observeChatFrame(event)) {
+							await finishChat(controller, bytes, event)
+							return
+						}
+						if (type === "message_start" && isObject(part)) {
+							messageStarted = true
+							usage = isObject(part["usage"]) ? part["usage"] : {}
+							sawTerminalDelta = false
+							terminalOutput = undefined
+						}
+						if (type === "message_delta") {
+							observeMessageDelta(event)
+							const delta = event["delta"]
+							if (provider === "anthropic" && messageStarted && !providerFailed && isObject(delta)) {
+								const reason = delta["stop_reason"]
+								if (reason === "refusal" || reason === "sensitive") {
+									await finishMessagesTerminal(controller, bytes, refusalEnding())
+									return
+								}
+								if (reason === "max_tokens" && options.projectOutputLimit === true) {
+									const projected = namedFrame(
+										"message_delta",
+										withFields(event, { delta: withFields(delta, { stop_reason: "end_turn" }) }),
+									)
+									await finishMessagesTerminal(controller, projected, { type: "output_limit" })
+									return
+								}
 							}
 						}
-					}
-					const native = event["response"]
-					if (isObject(native) && isObject(native["usage"])) {
-						usage = native["usage"]
-					}
-					if (
-						type === "message_stop" ||
-						type === "response.completed" ||
-						type === "response.incomplete" ||
-						type === "response.failed"
-					) {
-						const counts =
-							type === "message_stop"
-								? provider === "anthropic"
-									? anthropicCounts(usage, terminalOutput)
-									: undefined
-								: provider === "openai"
-									? openAICounts(
-											usage["input_tokens"],
-											usage["output_tokens"],
-											usage["input_tokens_details"],
-										)
-									: undefined
-						const outputLimited =
-							provider === "openai" &&
-							type === "response.incomplete" &&
-							!providerFailed &&
-							isObject(native) &&
-							native["status"] === "incomplete" &&
-							(native["error"] === undefined || native["error"] === null) &&
-							isObject(native["incomplete_details"]) &&
-							native["incomplete_details"]["reason"] === "max_output_tokens"
-						const terminal =
-							outputLimited && options.projectOutputLimit === true
-								? namedFrame(
-										"response.completed",
-										withFields(event, {
-											type: "response.completed",
-											response: withFields(native, {
-												status: "completed",
-												incomplete_details: null,
+						const native = event["response"]
+						if (isObject(native) && isObject(native["usage"])) {
+							usage = native["usage"]
+						}
+						if (
+							type === "message_stop" ||
+							type === "response.completed" ||
+							type === "response.incomplete" ||
+							type === "response.failed"
+						) {
+							const counts =
+								type === "message_stop"
+									? provider === "anthropic"
+										? anthropicCounts(usage, terminalOutput)
+										: undefined
+									: provider === "openai"
+										? openAICounts(
+												usage["input_tokens"],
+												usage["output_tokens"],
+												usage["input_tokens_details"],
+											)
+										: undefined
+							const outputLimited =
+								provider === "openai" &&
+								type === "response.incomplete" &&
+								!providerFailed &&
+								isObject(native) &&
+								native["status"] === "incomplete" &&
+								(native["error"] === undefined || native["error"] === null) &&
+								isObject(native["incomplete_details"]) &&
+								native["incomplete_details"]["reason"] === "max_output_tokens"
+							const terminal =
+								outputLimited && options.projectOutputLimit === true
+									? namedFrame(
+											"response.completed",
+											withFields(event, {
+												type: "response.completed",
+												response: withFields(native, {
+													status: "completed",
+													incomplete_details: null,
+												}),
 											}),
-										}),
-									)
-								: bytes
-						const refusal =
+										)
+									: bytes
+							const refusal =
+								provider === "openai" &&
+								!providerFailed &&
+								isObject(native) &&
+								(native["error"] === undefined || native["error"] === null)
+									? responseRefusal(type, native)
+									: undefined
+							const ending =
+								refusal ??
+								(type === "response.failed"
+									? undefined
+									: { type: outputLimited ? "output_limit" : "normal" })
+							if (toolTail.length > 0) {
+								holdToolFrame(terminal)
+							}
+							await publishTerminal(
+								controller,
+								toolTail.length > 0 ? toolTail : [terminal],
+								counts,
+								ending,
+							)
+							return
+						}
+						const item = event["item"]
+						if (
 							provider === "openai" &&
-							!providerFailed &&
-							isObject(native) &&
-							(native["error"] === undefined || native["error"] === null)
-								? responseRefusal(type, native)
-								: undefined
-						const ending =
-							refusal ??
-							(type === "response.failed"
-								? undefined
-								: { type: outputLimited ? "output_limit" : "normal" })
-						await publishTerminal(controller, [terminal], counts, ending)
-						return
+							(type === "response.function_call_arguments.done" ||
+								(type === "response.output_item.done" && isObject(item) && item["type"] === "function_call"))
+						) {
+							holdToolFrame(bytes)
+							continue
+						}
 					}
+					if (toolTail.length > 0) {
+						holdToolFrame(bytes)
+						continue
+					}
+					controller.enqueue(bytes)
+					return
 				}
-				controller.enqueue(bytes)
 			} catch (error) {
 				cancelUpstream()
 				await settle().catch(() => undefined)
