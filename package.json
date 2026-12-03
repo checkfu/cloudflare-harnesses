@@ -14,6 +14,10 @@
 			"types": "./dist/Protocol/CustomHarness.d.ts",
 			"import": "./dist/Protocol/CustomHarness.js"
 		},
+		"./custom-harness/endpoint": {
+			"types": "./dist/Protocol/CustomEndpoint.d.ts",
+			"import": "./dist/Protocol/CustomEndpoint.js"
+		},
 		"./native-protocol": {
 			"types": "./dist/Protocol/Native.d.ts",
 			"import": "./dist/Protocol/Native.js"
@@ -34,6 +38,46 @@
 		"./container-image": {
 			"types": "./dist/ContainerImage.d.ts",
 			"import": "./dist/ContainerImage.js"
+		},
+		"./session-protocol": {
+			"types": "./dist/Host/SessionProtocol.d.ts",
+			"import": "./dist/Host/SessionProtocol.js"
+		},
+		"./providers": {
+			"types": "./dist/Host/Providers.d.ts",
+			"import": "./dist/Host/Providers.js"
+		},
+		"./provider-runtime": {
+			"types": "./dist/Host/ProviderRuntime.d.ts",
+			"import": "./dist/Host/ProviderRuntime.js"
+		},
+		"./usage": {
+			"types": "./dist/Host/Usage.d.ts",
+			"import": "./dist/Host/Usage.js"
+		},
+		"./openapi": {
+			"types": "./dist/Host/OpenApi.d.ts",
+			"import": "./dist/Host/OpenApi.js"
+		},
+		"./mcp": {
+			"types": "./dist/Host/Mcp.d.ts",
+			"import": "./dist/Host/Mcp.js"
+		},
+		"./workspace": {
+			"types": "./dist/Host/Workspace.d.ts",
+			"import": "./dist/Host/Workspace.js"
+		},
+		"./pi": {
+			"types": "./dist/Host/Pi.d.ts",
+			"import": "./dist/Host/Pi.js"
+		},
+		"./native-container": {
+			"types": "./dist/Harness/Native/NativeContainer.d.ts",
+			"import": "./dist/Harness/Native/NativeContainer.js"
+		},
+		"./mcp-client": {
+			"types": "./dist/Pi/PiMcpCaller.d.ts",
+			"import": "./dist/Pi/PiMcpCaller.js"
 		}
 	},
 	"scripts": {
@@ -64,7 +108,9 @@
 	},
 	"devDependencies": {
 		"@alchemy.run/cloudflare": "https://pkg.alchemy.run/@alchemy.run/cloudflare/-/e1dd1b2d61a0b7e27472c351591ac6bef25cddd8b452174dcda95afec05d41c2.tgz",
+		"@effect/platform-node": "4.1.7",
 		"@effect/tsgo": "0.73.2",
+		"@effect/vitest": "4.1.7",
 		"@types/node": "26.6.6",
 		"alchemy": "https://pkg.alchemy.run/alchemy/-/58b0f6b458bd4262d6f1cfcbd1d959b16e63df770538827cfe8ff55718ec78dd.tgz",
 		"rolldown": "1.2.16",

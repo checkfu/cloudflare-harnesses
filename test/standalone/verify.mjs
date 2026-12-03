@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/cloudflare-harnesses"
-import { HarnessTurnRequest as hostTurnRequest } from "@checkfu/cloudflare-harnesses/internal/Harness/TurnContract"
+import { HarnessTurnRequest as hostTurnRequest } from "@checkfu/cloudflare-harnesses/session-protocol"
 import { harnessWorkerdPlugins } from "@checkfu/cloudflare-harnesses/workerd"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
@@ -27,6 +27,7 @@ const compatibilityFlags = ["nodejs_compat"]
 const directory = await mkdtemp(join(tmpdir(), "cloudflare-harness-"))
 const script = join(directory, "worker.mjs")
 
+let deepSeekRequests = 0
 const startWorker = () =>
 	new Miniflare(
 		convertV4MiniflareOptions({
@@ -39,6 +40,7 @@ const startWorker = () =>
 			outboundService: (request) => {
 				const { origin } = new URL(request.url)
 				if (origin === "https://provider.invalid") {
+					deepSeekRequests++
 					return modelResponse(request, "Installed DeepSeek reply.")
 				}
 				if (origin === "https://api.anthropic.com") {
@@ -139,6 +141,37 @@ try {
 		assert.equal(receipt.settlement.input_tokens, 19)
 		assert.equal(receipt.settlement.output_tokens, 7)
 	}
+
+	const deepSeekTurn = {
+		operationId: turnOperationId(2),
+		turn: 2,
+		provider: "deepseek",
+		modelId: "deepseek-v4.1-flash",
+		system: null,
+		text: "Continue the installed DeepSeek session.",
+		unpublishedOperationIds: [],
+	}
+	const incompatible = { ...deepSeekTurn, modelId: "deepseek-v4-pro" }
+	const requestsBeforeChange = deepSeekRequests
+	for (const storage of ["warm", "restarted", "legacy"]) {
+		if (storage === "legacy") {
+			assert.deepEqual(await post(worker, "/deepseek/restore-legacy-binding", {}), { ok: true })
+		}
+		if (storage !== "warm") {
+			await worker.dispose()
+			worker = startWorker()
+		}
+		const rejected = await post(worker, "/deepseek", incompatible)
+		assert.equal(
+			rejected.error?.error_type,
+			"harness_model_mismatch",
+			`${storage}: ${JSON.stringify(rejected)}`,
+		)
+		assert.equal(deepSeekRequests, requestsBeforeChange)
+	}
+	const continued = await post(worker, "/deepseek", deepSeekTurn)
+	assert.equal(continued.reply?.text, "Installed DeepSeek reply.", JSON.stringify(continued))
+	assert.equal(deepSeekRequests, requestsBeforeChange + 1)
 } finally {
 	await worker?.dispose()
 	await rm(directory, { recursive: true, force: true })

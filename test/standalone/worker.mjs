@@ -4,6 +4,8 @@ import {
 	CUSTOM_HARNESS_STREAM_TYPE,
 	CustomHarnessRequest,
 } from "@checkfu/cloudflare-harnesses/custom-harness"
+import { durableSessionMcp } from "@checkfu/cloudflare-harnesses/mcp"
+import { makeModelUsageRecorder } from "@checkfu/cloudflare-harnesses/usage"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { modelResponse } from "./messages.mjs"
@@ -59,11 +61,22 @@ const workspace = () => ({
 })
 
 const sessionOptions = (state) => {
-	const usage = {
-		begin: async (input) => state.storage.kv.put("admission", input),
-		settle: async (input) => state.storage.kv.put("settlement", input),
-	}
-	const common = { state, workspace, usage }
+	const usage = makeModelUsageRecorder({
+		begin: async (input) => {
+			state.storage.kv.put("admission", input)
+			return { ok: true }
+		},
+		settle: async (input) => {
+			state.storage.kv.put("settlement", input)
+			return { ok: true }
+		},
+	})
+	const createMcp = durableSessionMcp(
+		state.storage,
+		() => { throw new Error("This journey has no credentialed servers.") },
+		async () => "empty",
+	)
+	const common = { state, workspace, usage, createMcp }
 	const providerConfig = { env: { ANTHROPIC_API_KEY: "fixture-model-key" } }
 	switch (state.id.name) {
 		case "pi":
@@ -109,6 +122,10 @@ export class Session extends DurableObject {
 				admission: this.ctx.storage.kv.get("admission"),
 				settlement: this.ctx.storage.kv.get("settlement"),
 			})
+		}
+		if (pathname === "/deepseek/restore-legacy-binding") {
+			this.ctx.storage.kv.delete("harness-model-binding")
+			return Response.json({ ok: true })
 		}
 		if (pathname === "/answer") {
 			const { id, answer } = await request.json()
