@@ -19,7 +19,7 @@ import { isModelSpendRefused } from "../../Pi/ModelUsageCalls.ts"
 import type { ModelUsageRecorder, SettleUsageInput } from "../../Pi/ModelUsageCalls.ts"
 import { providerReportedCost } from "../../Pi/PiRequestPricing.ts"
 import type { RuntimeResponsePreview } from "../TurnPreviews.ts"
-import type { HarnessToolImage } from "../HarnessTools.ts"
+import type { WorkspaceToolResult } from "../../Workspace/Tools.ts"
 
 const isObject = Schema.is(Schema.JsonObject)
 const isJsonArray = Schema.is(Schema.Array(Schema.Json))
@@ -36,7 +36,7 @@ export interface NativeModelScope {
 	readonly model: string
 	readonly pricing: ModelPricingSnapshot
 	readonly history: NativeStepRequest["history"]
-	readonly toolImages?: ReadonlyMap<string, ReadonlyArray<HarnessToolImage>> | undefined
+	readonly toolContent?: ReadonlyMap<string, WorkspaceToolResult> | undefined
 	readonly names: ReadonlySet<string>
 	readonly active: () => boolean
 	readonly signal: AbortSignal
@@ -79,11 +79,11 @@ const anthropicFields = [
 	"top_k",
 ]
 
-const openAIInputWithToolImages = (
+const openAIInputWithToolContent = (
 	input: Schema.Json | undefined,
-	images: NativeModelScope["toolImages"],
+	results: NativeModelScope["toolContent"],
 ) => {
-	if (images === undefined || images.size === 0 || !isJsonArray(input)) {
+	if (results === undefined || results.size === 0 || !isJsonArray(input)) {
 		return input
 	}
 	return input.map((item: Schema.Json): Schema.Json => {
@@ -95,7 +95,7 @@ const openAIInputWithToolImages = (
 		) {
 			return item
 		}
-		const returned = images.get(item["call_id"])
+		const returned = results.get(item["call_id"])
 		return returned === undefined
 			? item
 			: {
@@ -104,11 +104,12 @@ const openAIInputWithToolImages = (
 					...(typeof item["id"] === "string" ? { id: item["id"] } : {}),
 					...(typeof item["status"] === "string" ? { status: item["status"] } : {}),
 					output: [
-						{ type: "input_text", text: item["output"] },
-						...returned.map(({ mimeType, data }) => ({
-							type: "input_image",
-							image_url: `data:${mimeType};base64,${data}`,
-						})),
+						...(returned.isError ? [{ type: "input_text", text: "Tool error:" }] : []),
+						...returned.content.map((part) =>
+							part.type === "text"
+								? { type: "input_text", text: part.text }
+								: { type: "input_image", image_url: `data:${part.mimeType};base64,${part.data}` },
+						),
 					],
 				}
 	})
@@ -135,7 +136,7 @@ const providerBody = (
 			)
 		: []
 	if (provider === "openai") {
-		const input = openAIInputWithToolImages(payload["input"], scope.toolImages)
+		const input = openAIInputWithToolContent(payload["input"], scope.toolContent)
 		return {
 			...payload,
 			...(input === undefined ? {} : { input }),

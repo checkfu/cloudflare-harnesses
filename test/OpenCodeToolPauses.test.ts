@@ -2,7 +2,7 @@ import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../src/Protocol/SessionFields.ts"
 import type { SessionRequest } from "@opencode/plugin/promise/session"
 import { expect, it, vi } from "vitest"
 import type { HarnessToolHost } from "../src/Harness/HarnessTools.ts"
-import { openCodeToolPauses } from "../src/Harness/OpenCodeToolPauses.ts"
+import { openCodeToolContent, openCodeToolPauses } from "../src/Harness/OpenCodeToolPauses.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 
 const turn: HarnessTurnRequest = {
@@ -98,3 +98,14 @@ it.each([
 		expect(execute).toHaveBeenCalledExactlyOnceWith(turn, call, signal)
 	},
 )
+
+it("keeps inline image captions in order in OpenCode", () => {
+	const before = { type: "text", text: "Before chart." } as const
+	const after = { type: "text", text: "After chart." } as const
+	const image = { type: "image", mimeType: "image/png", data: "iVBORw==" } as const
+	expect(openCodeToolContent({ content: [before, image, after], isError: false })).toEqual([
+		before,
+		{ type: "file", mime: "image/png", uri: "data:image/png;base64,iVBORw==" },
+		after,
+	])
+})

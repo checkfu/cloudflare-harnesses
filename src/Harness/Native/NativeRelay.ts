@@ -47,7 +47,7 @@ interface Lease {
 	readonly signal: AbortSignal
 	readonly observed: NativeModelScope["observed"]
 	readonly pricing: NativeModelScope["pricing"]
-	readonly toolImages?: NativeModelScope["toolImages"]
+	readonly toolContent?: NativeModelScope["toolContent"]
 	readonly startPreview?: () => RuntimeResponsePreview | undefined
 	readonly tools: ReturnType<typeof nativeToolAliases>
 }
@@ -130,9 +130,9 @@ const mcp = async (request: Request, lease: Lease, current: () => boolean) => {
 		) {
 			throw new ProtocolError(ProtocolErrorCode.InvalidParams, "No retained result for this call")
 		}
-		const images = lease.toolImages?.get(result.id) ?? []
+		const content = lease.toolContent?.get(result.id)?.content
 		return {
-			content: [{ type: "text", text: result.text }, ...images],
+			content: content ?? [{ type: "text", text: result.text }],
 			isError: result.isError,
 		}
 	})
@@ -207,7 +207,7 @@ export const makeNativeRelay = (options: {
 				model: lease.step.model,
 				pricing: lease.pricing,
 				history: lease.step.history,
-				toolImages: lease.toolImages,
+				toolContent: lease.toolContent,
 				names,
 				active: () => admitted?.token === token && !lease.signal.aborted,
 				signal: lease.signal,

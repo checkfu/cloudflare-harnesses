@@ -251,7 +251,8 @@ it.each([
 	},
 	{
 		provider: "openai",
-		first: 'data: {"type":"response.output_item.added","item":{"type":"function_call","name":"lookup"}}\n\n',
+		first:
+			'data: {"type":"response.output_item.added","item":{"type":"function_call","name":"lookup"}}\n\n',
 		held: 'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"lookup","arguments":"{}"}}\n\n',
 		end: 'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":21,"output_tokens":7,"input_tokens_details":{"cached_tokens":2}}}}\n\n',
 		cache: 2,
@@ -300,7 +301,11 @@ it.each([
 			tail.resolve()
 			expect(decode.decode((await frame).value)).toBe(held)
 			expect(settled).toHaveBeenCalledExactlyOnceWith(
-				expect.objectContaining({ input_tokens: 19, output_tokens: 7, cache_read_input_tokens: cache }),
+				expect.objectContaining({
+					input_tokens: 19,
+					output_tokens: 7,
+					cache_read_input_tokens: cache,
+				}),
 			)
 			let responseTail = ""
 			for (let read = await reader.read(); !read.done; read = await reader.read()) {
@@ -314,20 +319,26 @@ it.each([
 	},
 )
 
-it.each(["", "data: [DONE]\n\n"])("withholds a Responses tool when the provider omits the terminal event (%j)", async (end) => {
-	const tool = 'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"lookup","arguments":"{}"}}\n\n'
-	const settle = vi.fn(async () => {})
-	const body = new Response(tool + end).body
-	if (body === null) throw new Error("Missing fixture response body.")
-	const result = meteredModelStream(
-		body,
-		"openai",
-		{ active: () => true, signal: AbortSignal.timeout(5000) },
-		settle,
-	).getReader()
-	await expect(result.read()).rejects.toThrow("The provider ended the tool response before its terminal event.")
-	expect(settle).toHaveBeenCalledExactlyOnceWith()
-})
+it.each(["", "data: [DONE]\n\n"])(
+	"withholds a Responses tool when the provider omits the terminal event (%j)",
+	async (end) => {
+		const tool =
+			'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"lookup","arguments":"{}"}}\n\n'
+		const settle = vi.fn(async () => {})
+		const body = new Response(tool + end).body
+		if (body === null) throw new Error("Missing fixture response body.")
+		const result = meteredModelStream(
+			body,
+			"openai",
+			{ active: () => true, signal: AbortSignal.timeout(5000) },
+			settle,
+		).getReader()
+		await expect(result.read()).rejects.toThrow(
+			"The provider ended the tool response before its terminal event.",
+		)
+		expect(settle).toHaveBeenCalledExactlyOnceWith()
+	},
+)
 
 it("pins vendor Chat Completions and settles real work separately from Grok's local session title", async () => {
 	const frame = (value: Schema.JsonObject) => `data: ${JSON.stringify(value)}\n\n`
@@ -360,8 +371,18 @@ it("pins vendor Chat Completions and settles real work separately from Grok's lo
 			pricing,
 			history: [],
 			names: new Set(["CallMcpTool"]),
-			toolImages: new Map([
-				["receipt42", [{ type: "image", mimeType: "image/png", data: "iVBORw==" }]],
+			toolContent: new Map([
+				[
+					"receipt42",
+					{
+						content: [
+							{ type: "text", text: "Before screenshot." },
+							{ type: "image", mimeType: "image/png", data: "iVBORw==" },
+							{ type: "text", text: "After screenshot." },
+						],
+						isError: false,
+					},
+				],
 			]),
 			active: () => true,
 			signal: AbortSignal.timeout(5000),
@@ -401,8 +422,10 @@ it("pins vendor Chat Completions and settles real work separately from Grok's lo
 		{
 			role: "user",
 			content: [
-				{ type: "text", text: "Images from completed Checkfu tool call receipt42." },
+				{ type: "text", text: "Results from completed Checkfu tool call receipt42." },
+				{ type: "text", text: "Before screenshot." },
 				{ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw==" } },
+				{ type: "text", text: "After screenshot." },
 			],
 		},
 	])
@@ -522,7 +545,7 @@ const request = () =>
 const fixture = async (
 	record: NativeModelScope["record"],
 	signal: AbortSignal,
-	toolImages?: NativeModelScope["toolImages"],
+	toolContent?: NativeModelScope["toolContent"],
 ) => {
 	const provider = await startFakeOpenAIResponsesServer(() => ({ kind: "reply", text: "Checked." }))
 	const relay = makeNativeModel(
@@ -539,7 +562,7 @@ const fixture = async (
 			model,
 			pricing,
 			history: [],
-			toolImages,
+			toolContent,
 			names: new Set([tool]),
 			active: () => !signal.aborted,
 			signal,
@@ -551,12 +574,24 @@ const fixture = async (
 	return { provider, relay }
 }
 
-it("adds a retained image only to the matching Responses function call output", async () => {
+it("preserves ordered image captions only in the matching Responses tool output", async () => {
 	const type = "function_call_output"
 	const { provider, relay } = await fixture(
 		{ begin: async () => {}, settle: async () => {} },
 		AbortSignal.timeout(10_000),
-		new Map([["call_retained", [{ type: "image", mimeType: "image/png", data: "iVBORw==" }]]]),
+		new Map([
+			[
+				"call_retained",
+				{
+					content: [
+						{ type: "text", text: "Before screenshot." },
+						{ type: "image", mimeType: "image/png", data: "iVBORw==" },
+						{ type: "text", text: "After screenshot." },
+					],
+					isError: true,
+				},
+			],
+		]),
 	)
 	try {
 		const input = [
@@ -578,8 +613,10 @@ it("adds a retained image only to the matching Responses function call output", 
 					type,
 					call_id: "call_retained",
 					output: [
-						{ type: "input_text", text: "Retained result." },
+						{ type: "input_text", text: "Tool error:" },
+						{ type: "input_text", text: "Before screenshot." },
 						{ type: "input_image", image_url: "data:image/png;base64,iVBORw==" },
+						{ type: "input_text", text: "After screenshot." },
 					],
 				},
 			],
