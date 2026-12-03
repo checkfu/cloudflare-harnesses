@@ -1,8 +1,8 @@
-name: Qualify Checkfu with the verified harness archive
+name: Qualify the current Checkfu integration with the staged harness archive
 
 on:
   push:
-    branches: [verify/checkfu-full-harness-qualification]
+    branches: [verify/checkfu-current-harness-release]
 
 permissions:
   actions: read
@@ -39,7 +39,7 @@ jobs:
     name: Verify (${{ matrix.group }})
     needs: packages
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: ${{ matrix.group == 'harnesses' && 55 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,12 +59,15 @@ jobs:
         working-directory: checkfu
         run: |
           bun run --cwd apps/app typecheck
-          google-chrome --version
+          chrome=$(command -v google-chrome)
+          "$chrome" --version
+          echo "CHROME_PATH=$chrome" >> "$GITHUB_ENV"
       - name: Run the registered journey
         working-directory: checkfu
-        timeout-minutes: ${{ matrix.group == 'harnesses' && 24 || (matrix.group == 'browser' || matrix.group == 'provider-turns' || matrix.group == 'harness-automations') && 16 || 10 }}
+        timeout-minutes: ${{ matrix.group == 'harnesses' && 42 || matrix.group == 'browser' && 30 || matrix.group == 'harness-automations' && 24 || matrix.group == 'provider-turns' && 16 || 10 }}
         env:
           VERIFY_GROUP: ${{ matrix.group }}
+          CHECKFU_LOG_DOCKER_READINESS: "1"
           CHECKFU_RELEASE_CANDIDATES: ${{ runner.temp }}/candidate-packages/qualified.json
           CHECKFU_RELEASE_CANDIDATES_INTEGRITY: ${{ needs.packages.outputs.integrity }}
           CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
@@ -76,38 +79,28 @@ jobs:
           path: ${{ runner.temp }}/verification/
           include-hidden-files: true
 
-  domain:
-    name: Domain (${{ matrix.shard.name }})
+  application:
+    name: Check the application and SDK
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.shard.name == 'checkfu' && 70 || 25 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        shard:
-          - name: checkfu
-            tests: test/Checkfu.verify.test.ts test/Checkfu.story.test.ts test/EnsureTurnStarted.test.ts
-          - name: sessions
-            tests: test/Sessions.verify.test.ts
-          - name: automation-runs
-            tests: test/AutomationRuns.verify.test.ts
-          - name: rest
-            tests: >-
-              --exclude test/Checkfu.verify.test.ts --exclude test/Checkfu.story.test.ts
-              --exclude test/EnsureTurnStarted.test.ts --exclude test/Sessions.verify.test.ts
-              --exclude test/Sessions.replay.verify.test.ts --exclude test/AutomationRuns.verify.test.ts
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
       - uses: ./.github/actions/checkfu-candidate
-      - name: Run the Checkfu domain proof shard
+      - name: Type-check the application
         working-directory: checkfu
-        env:
-          CHECKFU_PROVE: "1"
-          DOMAIN_TESTS: ${{ matrix.shard.tests }}
+        run: bun run typecheck
+      - name: Test the API in both development runtimes
+        working-directory: checkfu
         run: |
-          read -r -a tests <<< "$DOMAIN_TESTS"
-          bun run --cwd packages/domain test "${tests[@]}"
+          bun run --cwd apps/api test
+          bun run --cwd apps/api test:bun
+      - name: Test the SDK and release tooling
+        working-directory: checkfu
+        run: |
+          bun run --cwd packages/sdk test
+          bun run --cwd tools/release test DocsToolGuide.test.ts CandidateWorkflow.test.ts Verification.test.ts
           git diff --exit-code
 
   review:

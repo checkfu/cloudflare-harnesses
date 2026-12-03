@@ -25,7 +25,7 @@ runs:
       run: |
         dependency=/tmp/checkfu-qualification-harnesses-2403863
         mkdir -p "$dependency"
-        gh run download 47159655481 --repo "$GITHUB_REPOSITORY" --name verified-package --dir "$dependency"
+        gh run download 47181809027 --repo "$GITHUB_REPOSITORY" --name verified-package --dir "$dependency"
         (cd "$dependency" && sha256sum -c "$GITHUB_WORKSPACE/.checkfu-validation/SHA256SUMS")
         patch="$GITHUB_WORKSPACE/.checkfu-validation/checkfu.patch"
         git -C checkfu apply --check "$patch"
