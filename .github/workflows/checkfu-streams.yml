@@ -1,0 +1,61 @@
+name: Verify Checkfu event streaming with the harness archive
+
+on:
+  push:
+    branches: [verify/checkfu-harness-stream-cancellation]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  harnesses:
+    name: Check SDK subscriber cancellation across harnesses
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - name: Exercise the Workerd preview journey
+        working-directory: checkfu
+        env:
+          CHECKFU_PROVE: "1"
+        run: |
+          bun run --cwd apps/api test:workerd test/workerd/Harnesses.workerd.ts \
+            --tagsFilter harness-live-previews --reporter=verbose --reporter=json \
+            --outputFile.json="$RUNNER_TEMP/harness-streams.json"
+          jq -e '.numPassedTests == 8 and .numFailedTests == 0' "$RUNNER_TEMP/harness-streams.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: harness-streams
+          path: ${{ runner.temp }}/harness-streams.json
+          if-no-files-found: error
+
+  clients:
+    name: Check installed SDK and MCP journeys
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - name: Verify the installed clients
+        working-directory: checkfu
+        env:
+          CHECKFU_RELEASE_CANDIDATES: ${{ runner.temp }}/candidate-packages/qualified.json
+          CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
+        run: |
+          bun run release:build --qualify "$RUNNER_TEMP/candidate-packages"
+          export CHECKFU_RELEASE_CANDIDATES_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$CHECKFU_RELEASE_CANDIDATES" | openssl base64 -A)"
+          bun run verify coding-sdk-mcp
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: coding-sdk-mcp
+          path: ${{ runner.temp }}/verification/
+          include-hidden-files: true
+          if-no-files-found: error
