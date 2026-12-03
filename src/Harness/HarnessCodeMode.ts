@@ -10,6 +10,7 @@ import { parseCodemodeSource } from "@earendil-works/pi-codemode/source"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { SCRIPT_DEADLINE, SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
+import { scriptOutputSchema } from "../Pi/PiToolSchema.ts"
 import { toolParameters } from "../Workspace/Tools.ts"
 import type { WorkspaceTool, WorkspaceToolCall } from "../Workspace/Tools.ts"
 import { modelToolText } from "./HarnessTools.ts"
@@ -60,7 +61,16 @@ interface Config {
 const scriptStoreKey = "harness-codemode-store"
 
 const describeTool = (tool: HarnessToolDeclaration) =>
-	renderToolSample({ ...tool, inputSchema: tool.parameters }, { inputMaxChars: 2000 })
+	renderToolSample(
+		{
+			...tool,
+			inputSchema: tool.parameters,
+			...(tool.structuredOutputOptional === true
+				? { outputSchema: scriptOutputSchema(tool.outputSchema, true) }
+				: {}),
+		},
+		{ inputMaxChars: 2000 },
+	)
 
 const searchTools = (available: ScriptTools, query: string, limit: number) => {
 	const words = query.trim().toLowerCase().split(/\s+/u)
