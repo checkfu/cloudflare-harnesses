@@ -13,6 +13,7 @@ import { mcpPermission } from "./PiActions.ts"
 import type { Permission } from "./PiActions.ts"
 import { assignToolNames } from "./PiToolNames.ts"
 import type { ToolNames } from "./PiToolNames.ts"
+import { scriptOutputSchema } from "./PiToolSchema.ts"
 import { MODEL_TEXT_LIMITS, boundModelOutput } from "./PiToolText.ts"
 import { schemaFault } from "./PiSchemaFault.ts"
 
@@ -65,7 +66,7 @@ export const cacheableTools = (
 const OPEN_SCHEMA: Schema.JsonObject = { type: "object" }
 const UNCHECKED_INPUT =
 	"The input schema this tool's server published could not be used, so arguments are sent to it unchecked."
-const TEXT_OUTPUT: Schema.JsonObject = { type: "string" }
+type McpServerKind = "MCP server" | "HTTP API"
 
 export const mcpToolDeclaration = (tool: McpToolDescriptor) => {
 	const checked = schemaFault(tool.inputSchema) === null
@@ -82,7 +83,11 @@ export const mcpToolDeclaration = (tool: McpToolDescriptor) => {
 
 const utf8 = new TextEncoder()
 
-const catalogBytes = (server: string, tools: ReadonlyArray<McpToolDescriptor>): number =>
+const catalogBytes = (
+	server: string,
+	tools: ReadonlyArray<McpToolDescriptor>,
+	kind: McpServerKind | undefined,
+): number =>
 	tools.reduce((total, tool) => {
 		const { description, parameters, outputSchema } = mcpToolDeclaration(tool)
 		const name = `${mcpToolPrefix(server)}${tool.name}`
@@ -90,7 +95,7 @@ const catalogBytes = (server: string, tools: ReadonlyArray<McpToolDescriptor>): 
 			name,
 			description,
 			inputSchema: parameters,
-			outputSchema: outputSchema ?? TEXT_OUTPUT,
+			outputSchema: scriptOutputSchema(outputSchema, kind === "HTTP API"),
 		})
 		return (
 			total + utf8.encode(JSON.stringify({ name, jsName: name, description: sample })).byteLength
@@ -100,6 +105,7 @@ const catalogBytes = (server: string, tools: ReadonlyArray<McpToolDescriptor>): 
 export interface McpServerEntry {
 	readonly binding: McpServerBinding
 	readonly tools: McpServerTools
+	readonly kind?: McpServerKind
 }
 
 export const withinCatalog = (
@@ -115,7 +121,7 @@ export const withinCatalog = (
 		const enabled = server.tools.tools.filter(
 			(tool) => mcpPermission(agentTools, name, tool) !== null,
 		)
-		const bytes = catalogBytes(name, enabled)
+		const bytes = catalogBytes(name, enabled, server.kind)
 		if (total + bytes > MAX_TOOL_CATALOG_BYTES) {
 			return {
 				...server,
@@ -215,11 +221,12 @@ export const mcpExtension = (
 	tools: McpServerTools,
 	registry: McpRegistry,
 	dispatch: McpDispatch,
-	kind = "MCP server",
+	kind: McpServerKind = "MCP server",
 	workspace?: McpResultWorkspace,
 ): Extension => {
 	const { host } = new URL(binding.url)
 	const registrations: Array<ToolRegistration> = []
+	const allowsText = kind === "HTTP API"
 	for (const [name, { binding: owner, tool }] of registry.byName) {
 		if (owner.name !== binding.name) {
 			continue
@@ -229,7 +236,9 @@ export const mcpExtension = (
 			name,
 			description,
 			parameters,
-			...(outputSchema === undefined ? {} : { structuredOutputSchema: outputSchema }),
+			...(outputSchema === undefined
+				? {}
+				: { structuredOutputSchema: scriptOutputSchema(outputSchema, allowsText) }),
 			deferred: true,
 			outputLimits: MODEL_TEXT_LIMITS,
 			execute: async (args, api, context) => {
@@ -262,13 +271,18 @@ export const mcpExtension = (
 				}
 				const blocks = prepared?.content ?? [...outcome.content]
 				const isError = prepared?.isError ?? outcome.isError
+				const output = boundModelOutput(
+					blocks.length === 0 && structured !== undefined
+						? [{ type: "text" as const, text: JSON.stringify(structured) }]
+						: blocks,
+					`The result of ${tool.name}`,
+				)
+				const value =
+					structured === undefined && allowsText
+						? output.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+						: structured
 				return {
-					output: boundModelOutput(
-						blocks.length === 0 && structured !== undefined
-							? [{ type: "text" as const, text: JSON.stringify(structured) }]
-							: blocks,
-						`The result of ${tool.name}`,
-					),
+					output,
 					isError,
 					...(prepared?.truncated === true
 						? {
@@ -281,9 +295,9 @@ export const mcpExtension = (
 								],
 							}
 						: {}),
-					// Pi resolves a typed script call whenever it has a structured value.
-					...(!isError && outputSchema !== undefined && structured !== undefined
-						? { structuredOutput: structured }
+					// Pi uses the validated branch of the script's result schema, including text.
+					...(!isError && outputSchema !== undefined && value !== undefined
+						? { structuredOutput: value }
 						: {}),
 				}
 			},

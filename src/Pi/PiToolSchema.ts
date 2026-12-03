@@ -2,6 +2,24 @@ import { toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations"
 import type * as Schema from "effect/Schema"
 import { schemaFault } from "./PiSchemaFault.ts"
 
+const TEXT_OUTPUT: Schema.JsonObject = { type: "string" }
+
+export const scriptOutputSchema = (
+	schema: Schema.JsonObject | undefined,
+	allowsText: boolean | undefined,
+): Schema.JsonObject => {
+	if (schema === undefined) {
+		return TEXT_OUTPUT
+	}
+	if (allowsText !== true) {
+		return schema
+	}
+	// The typed branch is a schema resource so its local references keep resolving within it.
+	return {
+		anyOf: [{ $id: "https://schema.checkfu.invalid/openapi-output", ...schema }, TEXT_OUTPUT],
+	}
+}
+
 export const customToolFaults = (
 	tools: ReadonlyArray<{ readonly name: string; readonly input_schema: Schema.JsonObject }>,
 	taken: ReadonlyArray<string>,

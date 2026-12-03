@@ -59,6 +59,7 @@ export interface ManagedConnector {
 	readonly description: string
 	readonly parameters: Schema.JsonObject
 	readonly outputSchema: Schema.JsonObject | undefined
+	readonly structuredOutputOptional?: true
 	readonly permission: "allow" | "ask"
 	readonly execute: (args: Schema.JsonObject, signal: AbortSignal) => Promise<McpCallOutcome>
 }
@@ -131,7 +132,14 @@ export const makeManagedToolHost = (options: {
 					name: tool.name,
 					description: tool.description,
 					parameters: parametersOf(tool.parameters),
-					...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
+					...(tool.outputSchema === undefined
+						? {}
+						: {
+								outputSchema: tool.outputSchema,
+								...(tool.structuredOutputOptional === true
+									? { structuredOutputOptional: tool.structuredOutputOptional }
+									: {}),
+							}),
 				},
 				policy: {
 					name: tool.publicName,

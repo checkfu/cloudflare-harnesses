@@ -1,6 +1,8 @@
+import type { OpenApiOperation } from "@checkfu/sdk/Schemas"
 import { compile } from "@earendil-works/pi-schema"
 import { describe, expect, it } from "@effect/vitest"
 import type * as Schema from "effect/Schema"
+import { openApiAnswerOf, outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
 import { mcpExtension, mcpRegistry } from "../src/Pi/PiMcp.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
 
@@ -14,6 +16,7 @@ const binding = {
 const offered = (
 	tools: ReadonlyArray<McpToolDescriptor>,
 	answer: McpCallOutcome = { ok: true, content: [{ type: "text", text: "done" }], isError: false },
+	kind?: "HTTP API",
 ) => {
 	const listed = { status: "listed" as const, tools }
 	const sent: Array<Schema.JsonObject> = []
@@ -25,6 +28,7 @@ const offered = (
 			sent.push(args)
 			return Promise.resolve(answer)
 		},
+		kind,
 	)
 	const tool = (name: string) => {
 		const registered = (extension.tools ?? []).find((entry) => entry.name === `mcp__docs__${name}`)
@@ -151,5 +155,66 @@ describe("An MCP server's JSON Schema", () => {
 			output: [{ type: "text", text: "Report data is unavailable." }],
 			isError: true,
 		})
+	})
+})
+
+it.each([
+	{
+		status: 200,
+		body: '{"count":4}',
+		media: "application/json",
+		value: { count: 4 },
+	},
+	{
+		status: 200,
+		body: '{"count":false}',
+		media: "application/json",
+		value: 'HTTP 200\ncontent-type: application/json\n\n{"count":false}',
+	},
+	{
+		status: 202,
+		body: "Pending.",
+		media: "text/plain",
+		value: "HTTP 202\ncontent-type: text/plain\n\nPending.",
+	},
+])("returns an HTTP script value for $status $body", async ({ status, body, media, value }) => {
+	const output_schema = {
+		type: "object",
+		properties: { count: { $ref: "#/$defs/count" } },
+		required: ["count"],
+		$defs: { count: { type: "integer" } },
+	}
+	const operation: OpenApiOperation = {
+		name: "report",
+		description: "Read a report.",
+		method: "post",
+		path: "/report",
+		parameters: [],
+		input_schema: { type: "object" },
+		output_schema,
+	}
+	const response = new Response(body, { status, headers: { "content-type": media } })
+	const answer = await openApiAnswerOf(response, "POST", new AbortController().signal)
+	const { tool } = offered(
+		[
+			{
+				name: operation.name,
+				description: operation.description,
+				inputSchema: operation.input_schema,
+				outputSchema: output_schema,
+			},
+		],
+		outcomeOf(operation, answer),
+		"HTTP API",
+	)
+	const report = tool("report")
+	const schema = report.structuredOutputSchema
+	expect(schema).toBeDefined()
+	const validate = compile(schema!)
+	expect(validate.check(value)).toBe(true)
+	expect(validate.check({ count: false })).toBe(false)
+	expect(await report.execute({}, {} as never, {} as never)).toMatchObject({
+		isError: false,
+		structuredOutput: value,
 	})
 })

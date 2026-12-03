@@ -4,7 +4,10 @@ import type * as Schema from "effect/Schema"
 import type { HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import type { WorkspaceTool, WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
 
-export type HarnessToolDeclaration = WorkspaceTool & { readonly outputSchema?: Schema.JsonObject }
+export type HarnessToolDeclaration = WorkspaceTool & {
+	readonly outputSchema?: Schema.JsonObject
+	readonly structuredOutputOptional?: true
+}
 export type HarnessToolResult = WorkspaceToolResult & { readonly structuredOutput?: Schema.Json }
 
 export type HarnessToolOutcome =

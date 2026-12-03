@@ -5,6 +5,7 @@ export {
 	uncertainApiAnswer,
 } from "../OpenApi/OpenApiCall.ts"
 export type { ApiAnswer, ApiRequest } from "../OpenApi/OpenApiCall.ts"
+export { hasSingleMediaType } from "../OpenApi/OpenApiMedia.ts"
 export { validOperationPath } from "../OpenApi/OpenApiRequest.ts"
 export {
 	CREDENTIAL_HEADERS,
