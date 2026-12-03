@@ -3,6 +3,7 @@
 	"type": "module",
 	"dependencies": {
 		"@alchemy.run/cloudflare-runtime": "https://pkg.alchemy.run/@alchemy.run/cloudflare-runtime/-/cbd8cd35b9e50ad07d3af4a8f666da46e05f95659a5f580b62ec46a0dcde67ba.tgz",
+		"@cloudflare/workers-types": "5.20261118.1",
 		"miniflare": "5.20261117.0-beta",
 		"rolldown": "1.2.16"
 	}

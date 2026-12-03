@@ -1,5 +1,10 @@
 import { DurableObject } from "cloudflare:workers"
-import { makeHarnessSession, staticPiProviderRuntime } from "@checkfu/cloudflare-harnesses"
+import {
+	HarnessActionAnswer,
+	HarnessTurnRequest,
+	makeHarnessSession,
+	staticPiProviderRuntime,
+} from "@checkfu/cloudflare-harnesses"
 import {
 	CUSTOM_HARNESS_STREAM_TYPE,
 	CustomHarnessRequest,
@@ -13,8 +18,14 @@ import { modelResponse } from "./messages.mjs"
 const endpoint = "https://harness.example.com/step"
 const token = "fixture-service-token"
 const decodeRequest = Schema.decodeUnknownSync(CustomHarnessRequest)
+const decodeAnswer = Schema.decodeUnknownSync(
+	Schema.Struct({ id: Schema.String, answer: HarnessActionAnswer }),
+)
+const decodeRecovery = Schema.decodeUnknownSync(Schema.Struct({ operationId: Schema.String }))
+const decodeTurn = Schema.decodeUnknownSync(HarnessTurnRequest)
 
 // A BYOH service can use the wire entry point independently of the session.
+/** @type {typeof fetch} */
 const customStep = async (input, init) => {
 	const request = new Request(input, init)
 	if (request.url !== endpoint || request.headers.get("authorization") !== `Bearer ${token}`) {
@@ -50,6 +61,7 @@ const customStep = async (input, init) => {
 	)
 }
 
+/** @returns {import("@checkfu/cloudflare-harnesses").PiWorkspace} */
 const workspace = () => ({
 	declarations: async () => [],
 	enter: async () => true,
@@ -60,6 +72,10 @@ const workspace = () => ({
 	writeScriptOutput: async () => undefined,
 })
 
+/**
+ * @param {DurableObjectState} state
+ * @returns {import("@checkfu/cloudflare-harnesses").HarnessSessionOptions}
+ */
 const sessionOptions = (state) => {
 	const usage = makeModelUsageRecorder({
 		begin: async (input) => {
@@ -114,6 +130,10 @@ const sessionOptions = (state) => {
 export class Session extends DurableObject {
 	#session = Effect.runPromise(makeHarnessSession(sessionOptions(this.ctx)))
 
+	/**
+	 * @override
+	 * @param {Request} request
+	 */
 	async fetch(request) {
 		const session = await this.#session
 		const pathname = new URL(request.url).pathname
@@ -128,16 +148,20 @@ export class Session extends DurableObject {
 			return Response.json({ ok: true })
 		}
 		if (pathname === "/answer") {
-			const { id, answer } = await request.json()
+			const { id, answer } = decodeAnswer(await request.json())
 			return Response.json(await Effect.runPromise(session.answerCall(id, answer)))
 		}
 		if (pathname === "/recover") {
-			const { operationId } = await request.json()
+			const { operationId } = decodeRecovery(await request.json())
 			return Response.json(await Effect.runPromise(session.recoverTurn(operationId)))
 		}
-		return Response.json(await Effect.runPromise(session.runTurn(await request.json())))
+		return Response.json(await Effect.runPromise(session.runTurn(decodeTurn(await request.json()))))
 	}
 
+	/**
+	 * @override
+	 * @param {AlarmInvocationInfo} [info]
+	 */
 	async alarm(info) {
 		await Effect.runPromise((await this.#session).alarm(info))
 	}
@@ -145,9 +169,10 @@ export class Session extends DurableObject {
 
 const durableHarnesses = new Set(["pi", "deepseek", "opencode"])
 
+/** @type {ExportedHandler<{ SESSIONS: DurableObjectNamespace<Session> }>} */
 export default {
 	fetch: (request, env) => {
-		const [, name] = new URL(request.url).pathname.split("/")
+		const name = new URL(request.url).pathname.split("/")[1] ?? ""
 		return env.SESSIONS.getByName(durableHarnesses.has(name) ? name : "custom").fetch(request)
 	},
 }
