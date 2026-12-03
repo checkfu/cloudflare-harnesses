@@ -1,0 +1,27 @@
+name: Replay the Checkfu Session proof with harnesses 0.0.3
+
+on:
+  push:
+    branches: [verify/checkfu-harness-v003-replay]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  session-replay:
+    name: Replay the Checkfu Session witnesses
+    runs-on: ubuntu-latest
+    timeout-minutes: 225
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - name: Replay all required Session witnesses
+        working-directory: checkfu
+        env:
+          CHECKFU_PROVE: "1"
+        run: |
+          bun x turbo run test --filter=@checkfu/domain -- test/Sessions.replay.verify.test.ts
+          git diff --exit-code

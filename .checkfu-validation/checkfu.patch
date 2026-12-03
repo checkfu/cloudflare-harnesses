@@ -112,6 +112,29 @@ index 51f0bacd1..59b2290c9 100644
              native_container=$(docker run -d --network none \
                --env CHECKFU_NATIVE_CONTROL_TOKEN=local-image-check "ghcr.io/checkfu/sandbox:$NATIVE_TAG")
              trap 'docker rm -f "$native_container" >/dev/null' EXIT
+diff --git a/.github/workflows/session-replay.yml b/.github/workflows/session-replay.yml
+index 8b50e38cf..c16824685 100644
+--- a/.github/workflows/session-replay.yml
++++ b/.github/workflows/session-replay.yml
+@@ -1,7 +1,7 @@
+ name: Session replay proof
+ 
+-# The depth-2 Session replay search takes one to three hours, far longer than the rest of CI,
+-# so it runs on main on a schedule and on demand instead of gating every push.
++# The depth-2 Session replay can take nearly three hours on a hosted runner. It runs on main
++# on a schedule and on demand. The job leaves time for setup and results after Vitest exits.
+ on:
+   schedule:
+     - cron: "17 */3 * * *"
+@@ -18,7 +18,7 @@ jobs:
+   session-replay:
+     name: domain (sessions-replay)
+     runs-on: ubuntu-latest
+-    timeout-minutes: 180
++    timeout-minutes: 225
+     steps:
+       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+         with:
 diff --git a/.github/workflows/verify-candidate.yml b/.github/workflows/verify-candidate.yml
 index ba1af1949..7195e8c97 100644
 --- a/.github/workflows/verify-candidate.yml
@@ -24783,6 +24806,18 @@ index ddf673c19..bca42c560 100644
 -	cache_creation_1h_input_tokens: 0,
 -} as const
 +export { UsageJson, TokenCounts, emptyTokenCounts } from "@checkfu/cloudflare-harnesses/usage"
+diff --git a/packages/domain/test/Sessions.replay.verify.test.ts b/packages/domain/test/Sessions.replay.verify.test.ts
+index ac1b3c3f3..7c6a5a91c 100644
+--- a/packages/domain/test/Sessions.replay.verify.test.ts
++++ b/packages/domain/test/Sessions.replay.verify.test.ts
+@@ -113,6 +113,6 @@ describe("Sessions Z3 formal verification, replayed", () => {
+ 				expect(report.explored.disagreements).toEqual([])
+ 				expect(report.explored.agreement.compared).toBeGreaterThan(0)
+ 			}).pipe(Effect.provide(NodeServices.layer)),
+-		170 * 60_000,
++		210 * 60_000,
+ 	)
+ })
 diff --git a/packages/domain/test/ToolBounds.test.ts b/packages/domain/test/ToolBounds.test.ts
 index 58e9a97c4..33626c38a 100644
 --- a/packages/domain/test/ToolBounds.test.ts
