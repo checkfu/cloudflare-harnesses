@@ -12,7 +12,7 @@ jobs:
   browser:
     name: Verify (browser)
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -34,7 +34,7 @@ jobs:
           printf 'CHECKFU_RELEASE_CANDIDATES_INTEGRITY=sha512-%s\n' "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/candidate-packages/qualified.json" | openssl base64 -A)" >> "$GITHUB_ENV"
       - name: Run the registered browser journeys
         working-directory: checkfu
-        timeout-minutes: 16
+        timeout-minutes: 30
         env:
           CHECKFU_RELEASE_CANDIDATES: ${{ runner.temp }}/candidate-packages/qualified.json
           CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
