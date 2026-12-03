@@ -1,0 +1,47 @@
+name: Verify Checkfu in Chrome with the verified harness archive
+
+on:
+  push:
+    branches: [verify/checkfu-harness-browser]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  browser:
+    name: Verify (browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-packages
+          run-id: 47161839926
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-packages
+      - name: Check the dashboard and locate Chrome
+        working-directory: checkfu
+        run: |
+          bun run --cwd apps/app typecheck
+          chrome=$(command -v google-chrome)
+          "$chrome" --version
+          echo "CHROME_PATH=$chrome" >> "$GITHUB_ENV"
+          printf 'CHECKFU_RELEASE_CANDIDATES_INTEGRITY=sha512-%s\n' "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/candidate-packages/qualified.json" | openssl base64 -A)" >> "$GITHUB_ENV"
+      - name: Run the registered browser journeys
+        working-directory: checkfu
+        timeout-minutes: 16
+        env:
+          CHECKFU_RELEASE_CANDIDATES: ${{ runner.temp }}/candidate-packages/qualified.json
+          CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
+        run: bun run verify browser
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verification-browser
+          path: ${{ runner.temp }}/verification/
+          include-hidden-files: true
