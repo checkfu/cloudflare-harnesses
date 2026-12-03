@@ -94,3 +94,5 @@ export const CustomHarnessStreamFrame = Schema.Union([
 	...CustomHarnessResponse.members,
 ])
 export type CustomHarnessStreamFrame = typeof CustomHarnessStreamFrame.Type
+
+export { isCustomHarnessToken, parseCustomHarnessEndpoint } from "./CustomEndpoint.ts"

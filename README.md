@@ -16,7 +16,9 @@ npm install @checkfu/cloudflare-harnesses effect@4.1.7
 
 Enable `nodejs_compat`. Run `makeHarnessSession` inside a SQLite Durable Object and forward its alarm to the session. Your app supplies credentials, workspace access, and tools. [Working example](test/standalone/worker.mjs) · [Model providers](Providers.md)
 
-Use the `/alchemy` entry point with Alchemy or `/workerd` with Rolldown. For container harnesses, build `container/Dockerfile` with the installed package as the build context. The `makeNativeContainer` helper wires the private relay.
+Use `/alchemy` with Alchemy or `/workerd` with Rolldown. Import turn schemas from `/session-protocol` and model selection helpers from `/providers`.
+
+For container harnesses, build `container/Dockerfile` from the installed package. Import `makeNativeContainer` from `/native-container` to wire the private relay.
 
 To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. [Example handler](test/standalone/worker.mjs)
 
