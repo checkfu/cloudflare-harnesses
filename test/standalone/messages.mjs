@@ -1,8 +1,20 @@
+/**
+ * @param {Request} request
+ * @param {string} text
+ */
 export const modelResponse = async (request, text) => {
 	if (new URL(request.url).pathname !== "/v1/messages" || request.method !== "POST") {
 		return new Response(null, { status: 401 })
 	}
 	const payload = await request.json()
+	if (
+		typeof payload !== "object" ||
+		payload === null ||
+		!("model" in payload) ||
+		typeof payload.model !== "string"
+	) {
+		return new Response("Missing model.", { status: 400 })
+	}
 	const frames = [
 		{
 			type: "message_start",
