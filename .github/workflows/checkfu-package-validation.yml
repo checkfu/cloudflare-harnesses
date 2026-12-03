@@ -1,0 +1,74 @@
+name: Validate Checkfu package integration
+
+on:
+  push:
+    branches: [verify/checkfu-antigravity-tools]
+
+permissions:
+  contents: read
+
+jobs:
+  checkfu:
+    name: Checkfu (${{ matrix.journey.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    strategy:
+      fail-fast: false
+      matrix:
+        journey:
+          - name: artifact
+            file: HarnessAutomations.workerd.ts
+            tags: harness-automation-handoff
+            name-pattern: completes the same Automation handoff using antigravity
+          - name: openapi
+            file: HarnessOpenApi.workerd.ts
+            tags: harness-openapi-approval
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: checkfu/checkfu
+          ref: 7cc29eaa6cb2766914cd433adef64494c72c3944
+          path: checkfu
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install the packed harnesses
+        shell: bash
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build
+          archive="$(npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --silent)"
+          mkdir -p checkfu/.checkfu-validation
+          install -m 0644 "$RUNNER_TEMP/$archive" checkfu/.checkfu-validation/harnesses.tgz
+          git -C checkfu apply --check "$GITHUB_WORKSPACE/.checkfu-validation/checkfu.patch"
+          git -C checkfu apply "$GITHUB_WORKSPACE/.checkfu-validation/checkfu.patch"
+          bun install --cwd checkfu --ignore-scripts
+          bun install --cwd checkfu --ignore-scripts --frozen-lockfile
+          sha256sum "$RUNNER_TEMP/$archive" .checkfu-validation/checkfu.patch
+          git -C checkfu log -1 --format='%H %s'
+      - name: Run the registered public API journey
+        working-directory: checkfu
+        shell: bash
+        env:
+          JOURNEY_FILE: ${{ matrix.journey.file }}
+          JOURNEY_TAGS: ${{ matrix.journey.tags }}
+          JOURNEY_NAME: ${{ matrix.journey['name-pattern'] }}
+        run: |
+          match=()
+          if [[ -n "$JOURNEY_NAME" ]]; then match=(-t "$JOURNEY_NAME"); fi
+          bun run --cwd apps/api test:workerd "test/workerd/$JOURNEY_FILE" --tagsFilter "$JOURNEY_TAGS" "${match[@]}" \
+            --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/workerd.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: checkfu-${{ matrix.journey.name }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/workerd.json
+          if-no-files-found: ignore
