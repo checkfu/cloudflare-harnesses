@@ -31,6 +31,8 @@ runs:
         git -C checkfu apply --check "$patch"
         git -C checkfu apply "$patch"
         python3 - "$dependency" <<'PY'
+        import base64
+        import hashlib
         import json
         import sys
         from pathlib import Path
@@ -43,7 +45,21 @@ runs:
             source = file.read_text()
             if source.count(original) != expected:
                 raise SystemExit(f"Expected {expected} references to the harness archive in {file}")
-            file.write_text(source.replace(original, dependency))
+            source = source.replace(original, dependency)
+            if file == lock:
+                prefix = '    "@checkfu/cloudflare-harnesses": ['
+                lines = source.splitlines(keepends=True)
+                matches = [index for index, line in enumerate(lines) if line.startswith(prefix)]
+                if len(matches) != 1:
+                    raise SystemExit("Expected one harness package in bun.lock")
+                index = matches[0]
+                staged = "sha512-rz5s3w5S/jiH9P+BRQLA4wR8wtdNNH7vUk5j9F53ULrRBjti6VKXLlfjoFUkJH9GHsPje2xHSu5m3BezXFfdrg=="
+                hosted = "sha512-" + base64.b64encode(hashlib.sha512(Path(dependency).read_bytes()).digest()).decode()
+                if lines[index].count(staged) != 1:
+                    raise SystemExit("Expected the locally verified archive integrity")
+                lines[index] = lines[index].replace(staged, hosted)
+                source = "".join(lines)
+            file.write_text(source)
         PY
         git -C checkfu add -A
         GIT_AUTHOR_DATE=2026-12-03T21:04:00Z GIT_COMMITTER_DATE=2026-12-03T21:04:00Z \
