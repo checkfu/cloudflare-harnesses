@@ -1,0 +1,148 @@
+import assert from "node:assert/strict"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
+import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/cloudflare-harnesses"
+import { HarnessTurnRequest as hostTurnRequest } from "@checkfu/cloudflare-harnesses/internal/Harness/TurnContract"
+import { harnessWorkerdPlugins } from "@checkfu/cloudflare-harnesses/workerd"
+import { convertV4MiniflareOptions, Miniflare } from "miniflare"
+import { rolldown } from "rolldown"
+import { modelResponse } from "./messages.mjs"
+
+assert.equal(hostTurnRequest, HarnessTurnRequest)
+assert.deepEqual(HARNESS_IDS, [
+	"pi",
+	"deepseek",
+	"opencode",
+	"custom",
+	"codex",
+	"claude-code",
+	"antigravity",
+	"grok-build",
+])
+
+const compatibilityDate = "2026-11-17"
+const compatibilityFlags = ["nodejs_compat"]
+const directory = await mkdtemp(join(tmpdir(), "cloudflare-harness-"))
+const script = join(directory, "worker.mjs")
+
+const startWorker = () =>
+	new Miniflare(
+		convertV4MiniflareOptions({
+			compatibilityDate,
+			compatibilityFlags,
+			modulesRoot: directory,
+			modules: [{ type: "ESModule", path: script }],
+			durableObjects: { SESSIONS: { className: "Session", useSQLite: true } },
+			resourcePersistencePath: join(directory, "storage"),
+			outboundService: (request) => {
+				const { origin } = new URL(request.url)
+				if (origin === "https://provider.invalid") {
+					return modelResponse(request, "Installed DeepSeek reply.")
+				}
+				if (origin === "https://api.anthropic.com") {
+					return modelResponse(request, "Installed OpenCode reply.")
+				}
+				return new Response("Unexpected outbound traffic.", { status: 502 })
+			},
+		}),
+	)
+const post = async (mf, path, body) => {
+	const response = await mf.dispatchFetch(`http://standalone.test${path}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	})
+	assert.equal(response.status, 200, await response.clone().text())
+	return response.json()
+}
+const turn = {
+	operationId: turnOperationId(1),
+	turn: 1,
+	provider: "custom",
+	modelId: "weather",
+	system: null,
+	text: "Get the weather in Vancouver.",
+	unpublishedOperationIds: [],
+	tools: JSON.stringify([
+		{
+			type: "custom",
+			name: "current_weather",
+			description: "Read the current weather in a city.",
+			input_schema: {
+				type: "object",
+				properties: { city: { type: "string" } },
+				required: ["city"],
+			},
+		},
+	]),
+}
+
+let worker
+try {
+	const bundle = await rolldown({
+		input: "worker.mjs",
+		plugins: [...harnessWorkerdPlugins, cloudflare({ compatibilityDate, compatibilityFlags })],
+	})
+	try {
+		await bundle.write({ file: script, format: "esm", codeSplitting: false })
+	} finally {
+		await bundle.close()
+	}
+	worker = startWorker()
+	const wrong = await post(worker, "/turn", { ...turn, harness: "pi" })
+	assert.equal(wrong.error?.error_type, "harness_mismatch")
+	const pending = await post(worker, "/turn", turn)
+	assert.equal(pending.ok, "paused", JSON.stringify(pending))
+	assert.equal(pending.calls.length, 1)
+	assert.equal(pending.calls[0].awaits, "result")
+	assert.deepEqual(pending.calls[0].input, { city: "Vancouver" })
+
+	await worker.dispose()
+	worker = startWorker()
+	const recovered = await post(worker, "/recover", { operationId: turn.operationId })
+	assert.deepEqual(recovered, pending)
+	const answer = { type: "result", text: "sunny", is_error: false }
+	assert.equal(
+		await post(worker, "/answer", { id: pending.calls[0].tool_use_id, answer }),
+		"delivered",
+	)
+	const completed = await post(worker, "/turn", turn)
+	assert.equal(completed.ok, true, JSON.stringify(completed))
+	assert.equal(completed.reply.text, "Weather in Vancouver: sunny")
+	assert.deepEqual(await post(worker, "/turn", turn), completed)
+
+	for (const [name, provider, modelId, text] of [
+		["pi", "anthropic", "claude-sonnet-4-6", "Installed Pi reply."],
+		["deepseek", "deepseek", "deepseek-v4.1-flash", "Installed DeepSeek reply."],
+		["opencode", "anthropic", "claude-sonnet-4-6", "Installed OpenCode reply."],
+	]) {
+		const outcome = await post(worker, `/${name}`, {
+			operationId: turnOperationId(1),
+			turn: 1,
+			provider,
+			modelId,
+			system: null,
+			text: "Confirm the installed harness responds.",
+			unpublishedOperationIds: [],
+		})
+		assert.equal(outcome.ok, true, JSON.stringify(outcome))
+		assert.equal(outcome.reply.text, text)
+		assert.equal(outcome.reply.input_tokens, 19)
+		assert.equal(outcome.reply.output_tokens, 7)
+		const receipt = await (
+			await worker.dispatchFetch(`http://standalone.test/${name}/receipt`)
+		).json()
+		assert.equal(receipt.admission.provider, provider)
+		assert.equal(receipt.settlement.request_id, receipt.admission.request_id)
+		assert.equal(receipt.settlement.input_tokens, 19)
+		assert.equal(receipt.settlement.output_tokens, 7)
+	}
+} finally {
+	await worker?.dispose()
+	await rm(directory, { recursive: true, force: true })
+}
+process.stdout.write(
+	"Installed tarball passed BYOH restart and replay and metered Pi, DeepSeek, and OpenCode turns.\n",
+)

@@ -1,0 +1,15 @@
+**
+!container/
+container/*
+!container/Dockerfile
+!container/package.json
+!container/bun.lock
+!container/antigravity-requirements.txt
+!container/src/
+!container/src/**
+!src/
+src/*
+!src/Protocol/
+src/Protocol/*
+!src/Protocol/Limits.ts
+!src/Protocol/Native.ts

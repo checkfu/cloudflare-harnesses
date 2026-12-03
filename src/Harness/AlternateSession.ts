@@ -1,0 +1,398 @@
+import type { RelayHarnessSession } from "./Session.ts"
+import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
+import type { WorkspaceRuntimeLoader } from "@cloudflare/computer"
+import * as Effect from "effect/Effect"
+import * as PubSub from "effect/PubSub"
+import * as Stream from "effect/Stream"
+import { DEFAULT_OPENROUTER_BASE_URL } from "../Providers/Catalog.ts"
+import type { ProviderRuntimeConfig } from "../Providers/Catalog.ts"
+import type { ProviderCredentials } from "../Providers/Credentials.ts"
+import { createProviderModels, resolveProviderDispatch } from "../Providers/Runtime.ts"
+import type { AgentTool } from "../Protocol/Connectors.ts"
+import type { NativeStepRequest, NativeStepResult } from "../Protocol/Native.ts"
+import type { PublishedTurn } from "../Protocol/PublishedTurn.ts"
+import type { HarnessWorkspace } from "../Workspace/Host.ts"
+import type { ModelUsageRecorder } from "../Pi/ModelUsageCalls.ts"
+import { snapshotRequestPricing } from "../Pi/PiRequestPricing.ts"
+import { turnCallLog } from "../Pi/PiTurnCalls.ts"
+import { SqliteTurnFence } from "../Pi/TurnFence.ts"
+import {
+	harnessModelProvider,
+	harnessWireFormats,
+	resolveCustomManagedModel,
+} from "./AgentHarnessAdmission.ts"
+import { makeAlternateTurns } from "./AlternateTurns.ts"
+import { withRepliesOnly } from "./HarnessTools.ts"
+import type { HarnessToolHost } from "./HarnessTools.ts"
+import { failedHarnessTurn, failedDriver } from "./HarnessTurn.ts"
+import { makeHarnessUsageReceipts } from "./HarnessUsageReceipts.ts"
+import { makeManagedToolHost } from "./ManagedToolHost.ts"
+import type { ManagedConnectorSession } from "./ManagedToolHost.ts"
+import { makeNativeRelay } from "./Native/NativeRelay.ts"
+import { cancelOpenCodeOperation } from "./OpenCodeToolPauses.ts"
+import { canonicalSessionOf } from "./RuntimeConversation.ts"
+import { makeHarnessToolActions } from "./ToolActions.ts"
+import type { HarnessActionAnswer, HarnessTurnRequest } from "./TurnContract.ts"
+import { makeTurnPreviews } from "./TurnPreviews.ts"
+import type { PreviewPacket } from "./TurnPreviews.ts"
+
+const MANAGED_API_KEY = "checkfu-managed"
+const imageHarnesses = new Set(["codex", "claude-code", "opencode", "antigravity", "grok-build"])
+
+const emptyConnectors: ManagedConnectorSession = {
+	publish: () => true,
+	discover: async () => {},
+	managedTools: () => [],
+}
+
+export interface HarnessProviderEndpoint {
+	readonly key: string | null
+	readonly baseUrl?: string | null
+}
+
+export interface AlternateSessionOptions {
+	readonly state: WorkerObjectState
+	readonly workspace: (session: string) => HarnessWorkspace
+	readonly providerConfig: ProviderRuntimeConfig
+	readonly usage: ModelUsageRecorder
+	readonly modelCredentials?: ProviderCredentials
+	readonly codeModeLoader?: () => WorkspaceRuntimeLoader
+	readonly deepSeek?: HarnessProviderEndpoint
+	readonly openRouter?: HarnessProviderEndpoint
+	readonly custom?: {
+		readonly endpoint: string
+		readonly token: string
+		readonly fetch?: typeof fetch
+	}
+	readonly nativeStep?: (step: NativeStepRequest, signal: AbortSignal) => Promise<NativeStepResult>
+	readonly createMcp?: (
+		session: string,
+		turn: () => number,
+		tools: () => ReadonlyArray<AgentTool>,
+	) => ManagedConnectorSession | Promise<ManagedConnectorSession>
+}
+
+export const makeAlternateSession = (
+	options: AlternateSessionOptions,
+): Effect.Effect<RelayHarnessSession> =>
+	Effect.gen(function* () {
+		const raw = options.state
+		const models = createProviderModels(options.providerConfig)
+		const hasNativeVision = ({ harness, provider, modelId }: HarnessTurnRequest) =>
+			harness !== undefined &&
+			imageHarnesses.has(harness) &&
+			models.getModel(provider, modelId)?.input.includes("image") === true
+		const session = canonicalSessionOf(raw.id.name)
+		if (session === undefined) {
+			return yield* Effect.die(new Error("A session id is required."))
+		}
+		const custom = options.custom ?? null
+		const { modelCredentials, providerConfig } = options
+		const workspace = options.workspace(session)
+		const storage = raw.storage
+		const previewPackets = yield* PubSub.sliding<PreviewPacket>(128)
+		const previews = makeTurnPreviews(session, (packet) =>
+			PubSub.publishUnsafe(previewPackets, packet),
+		)
+		const modelUsage = options.usage
+		const relay = makeNativeRelay({ session, storage, record: modelUsage })
+		const receipts = makeHarnessUsageReceipts(storage, modelUsage)
+		const sql = {
+			exec: (query: string, ...args: ReadonlyArray<unknown>) => storage.sql.exec(query, ...args),
+		}
+		const fence = new SqliteTurnFence(sql)
+		const actions = makeHarnessToolActions(
+			storage,
+			(id) => fence.isCancelled(id),
+			turnCallLog(sql),
+			hasNativeVision,
+		)
+		const executeWorkspace: HarnessToolHost["call"] = (request, call, signal, visibility) =>
+			actions.invoke(
+				request,
+				call,
+				{
+					name: call.name,
+					server: "",
+					awaits: null,
+					workspace: true,
+					execute: (_arguments, active, taskId) =>
+						workspace.call(request.turn, call, taskId, active),
+				},
+				signal,
+				visibility,
+			)
+		const alternate = makeAlternateTurns(
+			storage,
+			fence,
+			(turn) => workspace.enter(turn),
+			async (first) => {
+				const workspaceTools = await workspace.declarations()
+				const nativeVision = hasNativeVision(first)
+				const managedTools = makeManagedToolHost({
+					workspace: workspaceTools,
+					executeWorkspace,
+					actions,
+					inlineImages: nativeVision,
+					saveFiles: (request, files, taskId, signal) =>
+						workspace.saveToolResultFiles(request.turn, files, taskId, signal),
+					createMcp: (turn, tools) => options.createMcp?.(session, turn, tools) ?? emptyConnectors,
+				})
+				const { withHarnessCodeMode } = await import("./HarnessCodeMode.ts")
+				const tools = withRepliesOnly(
+					options.codeModeLoader === undefined
+						? managedTools
+						: withHarnessCodeMode({
+								host: managedTools,
+								actions,
+								readRequest: (id) => alternate.request(id),
+								storage,
+								loader: options.codeModeLoader,
+							}),
+				)
+				const seedKey = "harness-published-seed"
+				const publishedSeed =
+					storage.kv.get<ReadonlyArray<PublishedTurn>>(seedKey) ?? first.published
+				if (publishedSeed !== undefined) {
+					storage.kv.put(seedKey, publishedSeed)
+				}
+				const host = {
+					ctx: raw,
+					first,
+					tools,
+					startPreview: previews.response,
+					...(publishedSeed === undefined ? {} : { publishedSeed }),
+				}
+				const provider = harnessModelProvider(
+					first.harness,
+					first.provider,
+					first.modelId,
+					providerConfig.customProviders,
+				)
+				const modelFetch =
+					first.modelCredentialId === undefined || provider === undefined
+						? undefined
+						: modelCredentials?.fetch(first.modelCredentialId, provider, () => true)
+				const managed = modelFetch !== undefined
+				const managedTransport = modelFetch === undefined ? {} : { modelFetch }
+				const harnessProviderConfig =
+					modelFetch === undefined || provider === undefined
+						? providerConfig
+						: {
+								...providerConfig,
+								baseUrlOverrides: { ...providerConfig.baseUrlOverrides, [provider]: null },
+								managedProviderFetch: (asked: string) =>
+									asked === provider ? modelFetch : undefined,
+							}
+				switch (first.harness) {
+					case "antigravity":
+					case "grok-build":
+					case "codex":
+					case "claude-code": {
+						const send = options.nativeStep
+						if (send === undefined) {
+							return failedDriver(
+								"native_container_unavailable",
+								"Configure a container for this harness.",
+							)
+						}
+						const format = harnessWireFormats[first.harness]
+						const resolved = await resolveProviderDispatch(
+							harnessProviderConfig,
+							{
+								provider: first.provider,
+								modelId: first.modelId,
+								wireFormat: format,
+							},
+							AbortSignal.timeout(10_000),
+						)
+						if (resolved === undefined) {
+							return {
+								submit: async () => {},
+								settle: async () =>
+									failedHarnessTurn(
+										"native_provider_unavailable",
+										"Configure credentials for this harness model’s provider.",
+										true,
+									),
+								abort: async () => true,
+								alarm: async () => {},
+							}
+						}
+						const { pricing, ...binding } = resolved
+						const { openNativeHarness } = await import("./Native/NativeHarness.ts")
+						return openNativeHarness({
+							...host,
+							harness: first.harness,
+							binding: {
+								...binding,
+								format: format === "openai-completions" ? "chat-completions" : format,
+							},
+							pricing: snapshotRequestPricing(pricing.model, pricing.evidence),
+							...(nativeVision ? { toolImageContent: actions.resultContent } : {}),
+							relay,
+							send,
+							history: (request) => alternate.history(request),
+							restoreWorkspace: actions.restoreWorkspace,
+						})
+					}
+					case "deepseek": {
+						const { openDeepSeek } = await import("./DeepSeek/DeepSeek.ts")
+						const openRouter = first.provider === "openrouter"
+						const direct = first.provider === "deepseek"
+						const transport =
+							openRouter || direct
+								? undefined
+								: await resolveProviderDispatch(
+										harnessProviderConfig,
+										{
+											provider: first.provider,
+											modelId: first.modelId,
+											wireFormat: "anthropic-messages",
+										},
+										AbortSignal.timeout(10_000),
+									)
+						const configured = transport?.model === first.modelId ? transport : undefined
+						const credential = openRouter
+							? options.openRouter?.key
+							: direct
+								? options.deepSeek?.key
+								: undefined
+						return openDeepSeek({
+							...host,
+							...managedTransport,
+							...(configured === undefined ? {} : { transport: configured }),
+							apiKey: managed || configured !== undefined ? MANAGED_API_KEY : (credential ?? null),
+							baseUrl: openRouter
+								? ((managed ? null : options.openRouter?.baseUrl) ?? DEFAULT_OPENROUTER_BASE_URL)
+								: managed
+									? null
+									: (options.deepSeek?.baseUrl ?? null),
+							usage: { session, receipts: receipts.deepSeek },
+						})
+					}
+					case "opencode": {
+						const { openOpenCode } = await import("./OpenCode.ts")
+						const resolved = await resolveProviderDispatch(
+							harnessProviderConfig,
+							{
+								provider: first.provider,
+								modelId: first.modelId,
+								wireFormat: harnessWireFormats.opencode,
+							},
+							AbortSignal.timeout(10_000),
+						)
+						const dispatch =
+							resolved === undefined
+								? undefined
+								: {
+										...resolved,
+										pricing: snapshotRequestPricing(
+											resolved.pricing.model,
+											resolved.pricing.evidence,
+										),
+									}
+						return openOpenCode({
+							...host,
+							imageInput: nativeVision,
+							apiKey: dispatch === undefined ? null : MANAGED_API_KEY,
+							baseUrl: null,
+							...(dispatch === undefined ? {} : { dispatch }),
+							usage: { session, receipts: receipts.openCode },
+							readRequest: (id) => alternate.request(id),
+						})
+					}
+					case "custom": {
+						if (custom === null) {
+							return {
+								submit: async () => {},
+								settle: async () =>
+									failedHarnessTurn(
+										"custom_harness_unavailable",
+										"The custom harness is not configured for this deployment.",
+										true,
+									),
+								abort: async () => true,
+								alarm: async () => {},
+							}
+						}
+						const { openCustomHarness } = await import("./CustomHarness.ts")
+						const selection = resolveCustomManagedModel(
+							first.modelId,
+							providerConfig.customProviders,
+						)
+						if (selection !== null) {
+							const { withCustomModelTool } = await import("./CustomModelTool.ts")
+							host.tools = withCustomModelTool({
+								tools,
+								actions,
+								config: harnessProviderConfig,
+								selection,
+								session,
+								receipts: receipts.custom,
+							})
+						}
+						return openCustomHarness({
+							...host,
+							endpoint: custom.endpoint,
+							token: custom.token,
+							...(custom.fetch === undefined ? {} : { send: custom.fetch }),
+							history: (request) => alternate.history(request),
+							restoreWorkspace: actions.restoreWorkspace,
+						})
+					}
+				}
+			},
+			actions,
+			{
+				checkModelCredential: async (request, signal) => {
+					const id = request.modelCredentialId
+					const provider = harnessModelProvider(
+						request.harness,
+						request.provider,
+						request.modelId,
+						providerConfig.customProviders,
+					)
+					return (
+						id === undefined ||
+						(provider !== undefined && (await modelCredentials?.has(id, provider, signal)) === true)
+					)
+				},
+				graceMs: 10_000,
+				markNativeCancelled: (request) => {
+					if (request.harness === "opencode") {
+						cancelOpenCodeOperation(storage, request.operationId)
+					}
+				},
+				reset: async () => {
+					await storage.sync()
+					raw.abort("The native harness did not stop after the Session cancelled its turn.")
+				},
+				keepAlive: (work) => raw.waitUntil(work),
+			},
+			previews,
+		)
+		return {
+			watchPreviews: (asked: string) =>
+				asked === raw.id.name ? Stream.fromPubSub(previewPackets) : Stream.empty,
+			fetch: (request: Request) => relay.fetch(request),
+			runTurn: (request: HarnessTurnRequest) => Effect.promise(() => alternate.run(request)),
+			recoverTurn: (operation: string, segment?: number) =>
+				Effect.promise(() => alternate.recover(operation, segment)),
+			abortTurn: (operation: string) => Effect.promise(() => alternate.abort(operation)),
+			pauseUsage: (operation: string, pause: string, segment?: number) =>
+				Effect.sync(() => alternate.pauseUsage(operation, pause, segment)),
+			answerCall: (toolUseId: string, answer: typeof HarnessActionAnswer.Type) =>
+				Effect.sync(() => alternate.answerCall(toolUseId, answer)),
+			closeUnsubmittedTurn: (operation: string) =>
+				Effect.sync(() => alternate.closeUnsubmitted(operation)),
+			alarm: () =>
+				Effect.promise(async () => {
+					try {
+						await Promise.all([relay.recoverUsage(), receipts.recover()])
+					} finally {
+						await alternate.alarm()
+					}
+				}),
+		}
+	})

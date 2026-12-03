@@ -1,0 +1,139 @@
+{
+	"name": "@checkfu/cloudflare-harnesses",
+	"version": "0.0.1",
+	"description": "Run Claude Code, Codex, OpenCode, DeepSeek, Pi, Antigravity, Grok Build, or your own agent harness on Cloudflare Workers with durable sessions.",
+	"license": "MIT",
+	"type": "module",
+	"sideEffects": false,
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./custom-harness": {
+			"types": "./dist/Protocol/CustomHarness.d.ts",
+			"import": "./dist/Protocol/CustomHarness.js"
+		},
+		"./native-protocol": {
+			"types": "./dist/Protocol/Native.d.ts",
+			"import": "./dist/Protocol/Native.js"
+		},
+		"./workerd": {
+			"types": "./dist/Workerd.d.ts",
+			"import": "./dist/Workerd.js"
+		},
+		"./alchemy": {
+			"types": "./dist/Alchemy.d.ts",
+			"import": "./dist/Alchemy.js"
+		},
+		"./package.json": "./package.json",
+		"./internal/*": {
+			"types": "./dist/*.d.ts",
+			"import": "./dist/*.js"
+		},
+		"./container-image": {
+			"types": "./dist/ContainerImage.d.ts",
+			"import": "./dist/ContainerImage.js"
+		}
+	},
+	"scripts": {
+		"build": "effect-tsgo tsc -p tsconfig.build.json",
+		"typecheck": "effect-tsgo tsc --noEmit && bun run --cwd container typecheck",
+		"test": "vitest run --exclude 'container/**' --pool=threads --no-allowOnly",
+		"test:container": "bun run --cwd container test",
+		"check:consumer": "node scripts/check-consumer.mjs",
+		"verify": "bun run build && bun run typecheck && bun run test",
+		"prepack": "bun run build"
+	},
+	"dependencies": {
+		"@checkfu/deepseek-durable-objects": "0.0.3",
+		"@checkfu/integrations": "https://codeload.github.com/checkfu/integrations/tar.gz/181acf8478b8d6850d5a82ef973ecb166eaa63da",
+		"@checkfu/sdk": "0.0.2",
+		"@cloudflare/computer": "0.11.4",
+		"@cloudflare/workers-types": "5.20261118.1",
+		"@earendil-works/chord": "1.7.0",
+		"@earendil-works/pi-ai": "1.7.0",
+		"@earendil-works/pi-codemode": "1.7.0",
+		"@earendil-works/pi-durable": "1.7.0",
+		"@earendil-works/pi-schema": "1.7.0",
+		"@modelcontextprotocol/server": "2.4.0",
+		"@opencode/plugin": "2.4.2",
+		"@opencode/sdk": "2.4.2",
+		"agents": "https://pkg.pr.new/agents@015ae2611e43a894b6137f8d15d941804cf22c19",
+		"effect": "4.1.7"
+	},
+	"devDependencies": {
+		"@alchemy.run/cloudflare": "https://pkg.alchemy.run/@alchemy.run/cloudflare/-/e1dd1b2d61a0b7e27472c351591ac6bef25cddd8b452174dcda95afec05d41c2.tgz",
+		"@effect/tsgo": "0.73.2",
+		"@types/node": "26.6.6",
+		"alchemy": "https://pkg.alchemy.run/alchemy/-/58b0f6b458bd4262d6f1cfcbd1d959b16e63df770538827cfe8ff55718ec78dd.tgz",
+		"rolldown": "1.2.16",
+		"typescript": "7.0.2",
+		"vitest": "5.1.1"
+	},
+	"peerDependencies": {
+		"@alchemy.run/cloudflare": "*",
+		"rolldown": "^1.2.16"
+	},
+	"peerDependenciesMeta": {
+		"@alchemy.run/cloudflare": {
+			"optional": true
+		},
+		"rolldown": {
+			"optional": true
+		}
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/checkfu/cloudflare-harnesses.git"
+	},
+	"homepage": "https://github.com/checkfu/cloudflare-harnesses#readme",
+	"bugs": {
+		"url": "https://github.com/checkfu/cloudflare-harnesses/issues"
+	},
+	"keywords": [
+		"agent harness",
+		"coding agents",
+		"cloudflare workers",
+		"durable objects",
+		"claude code",
+		"codex",
+		"opencode",
+		"deepseek",
+		"pi",
+		"antigravity",
+		"grok build",
+		"bring your own harness"
+	],
+	"files": [
+		"dist",
+		"Providers.md",
+		".dockerignore",
+		"container/Dockerfile",
+		"container/package.json",
+		"container/bun.lock",
+		"container/antigravity-requirements.txt",
+		"container/src",
+		"src/Protocol/Limits.ts",
+		"src/Protocol/Native.ts",
+		"src/Protocol/CanonicalJson.ts",
+		"src/Protocol/CustomHarness.ts",
+		"src/Protocol/Network.ts",
+		"src/Protocol/TextBounds.ts"
+	],
+	"engines": {
+		"node": ">=22.18.0"
+	},
+	"packageManager": "bun@1.4.2",
+	"publishConfig": {
+		"access": "public",
+		"registry": "https://registry.npmjs.org/"
+	},
+	"overrides": {
+		"effect": "4.1.7",
+		"@opencode/util": {
+			"glob": "14.0.6",
+			"minimatch": "11.0.9"
+		}
+	}
+}

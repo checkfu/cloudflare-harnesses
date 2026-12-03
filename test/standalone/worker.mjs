@@ -1,0 +1,136 @@
+import { DurableObject } from "cloudflare:workers"
+import { makeHarnessSession, staticPiProviderRuntime } from "@checkfu/cloudflare-harnesses"
+import {
+	CUSTOM_HARNESS_STREAM_TYPE,
+	CustomHarnessRequest,
+} from "@checkfu/cloudflare-harnesses/custom-harness"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import { modelResponse } from "./messages.mjs"
+
+const endpoint = "https://harness.example.com/step"
+const token = "fixture-service-token"
+const decodeRequest = Schema.decodeUnknownSync(CustomHarnessRequest)
+
+// A BYOH service can use the wire entry point independently of the session.
+const customStep = async (input, init) => {
+	const request = new Request(input, init)
+	if (request.url !== endpoint || request.headers.get("authorization") !== `Bearer ${token}`) {
+		return new Response(null, { status: 401 })
+	}
+	const step = decodeRequest(await request.json())
+	if (
+		step.step === 1 &&
+		step.tools.some((tool) => tool.name === "current_weather") &&
+		step.tool_results.length === 0
+	) {
+		return Response.json({
+			version: 1,
+			type: "tool_call",
+			id: "weather",
+			name: "current_weather",
+			arguments: { city: "Vancouver" },
+		})
+	}
+	const result = step.tool_results[0]
+	if (step.step !== 2 || result?.id !== "weather" || result.is_error) {
+		return new Response(null, { status: 409 })
+	}
+	const text = `Weather in ${result.arguments.city}: ${result.text}`
+	return new Response(
+		[
+			{ version: 1, type: "text_delta", text },
+			{ version: 1, type: "reply", text },
+		]
+			.map((frame) => JSON.stringify(frame))
+			.join("\n") + "\n",
+		{ headers: { "content-type": CUSTOM_HARNESS_STREAM_TYPE } },
+	)
+}
+
+const workspace = () => ({
+	declarations: async () => [],
+	enter: async () => true,
+	call: async () => {
+		throw new Error("The host declared no workspace tools.")
+	},
+	saveToolResultFiles: async () => false,
+	writeScriptOutput: async () => undefined,
+})
+
+const sessionOptions = (state) => {
+	const usage = {
+		begin: async (input) => state.storage.kv.put("admission", input),
+		settle: async (input) => state.storage.kv.put("settlement", input),
+	}
+	const common = { state, workspace, usage }
+	const providerConfig = { env: { ANTHROPIC_API_KEY: "fixture-model-key" } }
+	switch (state.id.name) {
+		case "pi":
+			return {
+				...common,
+				harness: "pi",
+				providers: staticPiProviderRuntime({
+					...providerConfig,
+					managedProviderFetch: () => (input, init) =>
+						modelResponse(new Request(input, init), "Installed Pi reply."),
+				}),
+				codeMode: () => {
+					throw new Error("This journey did not request Code Mode.")
+				},
+			}
+		case "deepseek":
+			return {
+				...common,
+				harness: "deepseek",
+				providerConfig,
+				deepSeek: { key: "fixture-model-key", baseUrl: "https://provider.invalid" },
+			}
+		case "opencode":
+			return { ...common, harness: "opencode", providerConfig }
+		default:
+			return {
+				...common,
+				harness: "custom",
+				providerConfig,
+				custom: { endpoint, token, fetch: customStep },
+			}
+	}
+}
+
+export class Session extends DurableObject {
+	#session = Effect.runPromise(makeHarnessSession(sessionOptions(this.ctx)))
+
+	async fetch(request) {
+		const session = await this.#session
+		const pathname = new URL(request.url).pathname
+		if (pathname.endsWith("/receipt")) {
+			return Response.json({
+				admission: this.ctx.storage.kv.get("admission"),
+				settlement: this.ctx.storage.kv.get("settlement"),
+			})
+		}
+		if (pathname === "/answer") {
+			const { id, answer } = await request.json()
+			return Response.json(await Effect.runPromise(session.answerCall(id, answer)))
+		}
+		if (pathname === "/recover") {
+			const { operationId } = await request.json()
+			return Response.json(await Effect.runPromise(session.recoverTurn(operationId)))
+		}
+		return Response.json(await Effect.runPromise(session.runTurn(await request.json())))
+	}
+
+	async alarm(info) {
+		await Effect.runPromise((await this.#session).alarm(info))
+	}
+}
+
+const durableHarnesses = new Set(["pi", "deepseek", "opencode"])
+
+export default {
+	fetch: (request, env) => {
+		const [, name] = new URL(request.url).pathname.split("/")
+		return env.SESSIONS.getByName(durableHarnesses.has(name) ? name : "custom").fetch(request)
+	},
+}

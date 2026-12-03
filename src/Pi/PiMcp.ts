@@ -1,0 +1,303 @@
+import type { AgentTool, McpServerBinding } from "../Protocol/Connectors.ts"
+import { truncateText } from "../Protocol/TextBounds.ts"
+import type { McpToolOf } from "../Protocol/ToolEventBounds.ts"
+import { isJsonValue } from "@earendil-works/chord/json"
+import { renderToolSample } from "@earendil-works/pi-codemode/declarations"
+import type { Extension, ToolRegistration } from "@earendil-works/pi-durable"
+import * as Schema from "effect/Schema"
+import { prepareMcpToolResult } from "../Harness/McpToolResult.ts"
+import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
+import { McpToolDescriptors } from "./PiMcpTypes.ts"
+import type { McpCallOutcome, McpListOutcome, McpToolDescriptor } from "./PiMcpTypes.ts"
+import { mcpPermission } from "./PiActions.ts"
+import type { Permission } from "./PiActions.ts"
+import { assignToolNames } from "./PiToolNames.ts"
+import type { ToolNames } from "./PiToolNames.ts"
+import { MODEL_TEXT_LIMITS, boundModelOutput } from "./PiToolText.ts"
+import { schemaFault } from "./PiSchemaFault.ts"
+
+export const MCP_EXTENSION_PREFIX = "checkfu.mcp."
+
+export const MAX_TOOL_LIST_BYTES = 256 * 1024
+
+export const MAX_TOOL_CATALOG_BYTES = 1024 * 1024
+
+const MAX_UNAVAILABLE_REASON_LENGTH = 300
+
+export const mcpToolPrefix = (server: string): string => `mcp__${server}__`
+
+export type McpServerTools =
+	| { readonly status: "listed"; readonly tools: ReadonlyArray<McpToolDescriptor> }
+	| { readonly status: "unavailable"; readonly reason: string }
+
+const toolsJson = Schema.fromJsonString(McpToolDescriptors)
+const encodeTools = Schema.encodeSync(toolsJson)
+
+export const cacheableTools = (
+	listed: McpListOutcome,
+):
+	| { readonly tools: ReadonlyArray<McpToolDescriptor> }
+	| { readonly unavailable: string; readonly retry: boolean } => {
+	if (!listed.ok) {
+		return listed.tooLarge === true
+			? {
+					unavailable: `its tool list is more than the ${MAX_TOOL_LIST_BYTES} bytes or the pages a session reads`,
+					retry: false,
+				}
+			: {
+					unavailable: `its tools could not be listed (${truncateText(listed.message, MAX_UNAVAILABLE_REASON_LENGTH)})`,
+					retry: true,
+				}
+	}
+	if (listed.tools === undefined) {
+		return { unavailable: "its tool list could not be read", retry: false }
+	}
+	const text = encodeTools(listed.tools)
+	const bytes = new TextEncoder().encode(text).byteLength
+	return bytes <= MAX_TOOL_LIST_BYTES
+		? { tools: listed.tools }
+		: {
+				unavailable: `its tool list is ${bytes} bytes, more than the ${MAX_TOOL_LIST_BYTES} a session keeps`,
+				retry: false,
+			}
+}
+
+const OPEN_SCHEMA: Schema.JsonObject = { type: "object" }
+const UNCHECKED_INPUT =
+	"The input schema this tool's server published could not be used, so arguments are sent to it unchecked."
+const TEXT_OUTPUT: Schema.JsonObject = { type: "string" }
+
+export const mcpToolDeclaration = (tool: McpToolDescriptor) => {
+	const checked = schemaFault(tool.inputSchema) === null
+	const outputSchema =
+		tool.outputSchema !== undefined && schemaFault(tool.outputSchema) === null
+			? tool.outputSchema
+			: undefined
+	return {
+		description: checked ? tool.description : `${tool.description} ${UNCHECKED_INPUT}`.trim(),
+		parameters: checked ? tool.inputSchema : OPEN_SCHEMA,
+		outputSchema,
+	}
+}
+
+const utf8 = new TextEncoder()
+
+const catalogBytes = (server: string, tools: ReadonlyArray<McpToolDescriptor>): number =>
+	tools.reduce((total, tool) => {
+		const { description, parameters, outputSchema } = mcpToolDeclaration(tool)
+		const name = `${mcpToolPrefix(server)}${tool.name}`
+		const sample = renderToolSample({
+			name,
+			description,
+			inputSchema: parameters,
+			outputSchema: outputSchema ?? TEXT_OUTPUT,
+		})
+		return (
+			total + utf8.encode(JSON.stringify({ name, jsName: name, description: sample })).byteLength
+		)
+	}, 0)
+
+export interface McpServerEntry {
+	readonly binding: McpServerBinding
+	readonly tools: McpServerTools
+}
+
+export const withinCatalog = (
+	servers: ReadonlyArray<McpServerEntry>,
+	agentTools: ReadonlyArray<AgentTool> = [],
+): ReadonlyArray<McpServerEntry> => {
+	let total = 0
+	return servers.map((server) => {
+		if (server.tools.status !== "listed") {
+			return server
+		}
+		const name = server.binding.name
+		const enabled = server.tools.tools.filter(
+			(tool) => mcpPermission(agentTools, name, tool) !== null,
+		)
+		const bytes = catalogBytes(name, enabled)
+		if (total + bytes > MAX_TOOL_CATALOG_BYTES) {
+			return {
+				...server,
+				tools: {
+					status: "unavailable",
+					reason: `the agent's combined tool catalog is too large: this server's tools would take it past the ${MAX_TOOL_CATALOG_BYTES} bytes a script can start with, after the servers declared before it. Declare fewer or smaller MCP servers on the agent`,
+				},
+			}
+		}
+		total += bytes
+		return server
+	})
+}
+
+export interface McpRegistered {
+	readonly binding: McpServerBinding
+	readonly tool: McpToolDescriptor
+	readonly names: ToolNames
+	readonly permission: Permission
+}
+
+export const mcpRegistry = (
+	servers: ReadonlyArray<{ readonly binding: McpServerBinding; readonly tools: McpServerTools }>,
+	agentTools: ReadonlyArray<AgentTool> = [],
+) => {
+	const offered = servers.flatMap(({ binding, tools }) => {
+		if (tools.status !== "listed") {
+			return []
+		}
+		const prefix = mcpToolPrefix(binding.name)
+		return tools.tools.flatMap((tool) => {
+			const permission = mcpPermission(agentTools, binding.name, tool)
+			return permission === null ? [] : [{ binding, tool, prefix, permission }]
+		})
+	})
+	const offeredAs = new Map<string, Map<string, (typeof offered)[number]>>()
+	for (const entry of offered) {
+		const ofServer = offeredAs.get(entry.prefix) ?? new Map<string, (typeof offered)[number]>()
+		offeredAs.set(entry.prefix, ofServer)
+		if (!ofServer.has(entry.tool.name)) {
+			ofServer.set(entry.tool.name, entry)
+		}
+	}
+	const byName = new Map<string, McpRegistered>()
+	for (const names of assignToolNames([
+		...offered.map(({ prefix, tool }) => ({ prefix, name: tool.name })),
+		...agentTools.flatMap((tool) =>
+			tool.type === "custom" ? [{ prefix: "", name: tool.name, kept: true }] : [],
+		),
+	])) {
+		const entry = offeredAs.get(names.prefix)?.get(names.name)
+		if (entry !== undefined) {
+			byName.set(names.model, {
+				binding: entry.binding,
+				tool: entry.tool,
+				names,
+				permission: entry.permission,
+			})
+		}
+	}
+	const toolOf: McpToolOf = (name) => {
+		const registered = byName.get(name)
+		return registered === undefined
+			? undefined
+			: {
+					server: registered.binding.name,
+					tool: registered.names.public,
+					permission: registered.permission,
+				}
+	}
+	return { byName, toolOf }
+}
+
+export type McpRegistry = ReturnType<typeof mcpRegistry>
+
+const isJsonObject = Schema.is(Schema.JsonObject)
+
+export type McpDispatch = (
+	binding: McpServerBinding,
+	tool: McpToolDescriptor,
+	args: Schema.JsonObject,
+	signal: AbortSignal | undefined,
+) => Promise<McpCallOutcome>
+
+export interface McpResultWorkspace {
+	readonly admittedTurn: () => number
+	readonly saveFiles: (
+		files: ReadonlyArray<ToolResultFile>,
+		turn: number,
+		taskId: number,
+		signal: AbortSignal | undefined,
+	) => Promise<boolean>
+}
+
+export const mcpExtension = (
+	binding: McpServerBinding,
+	tools: McpServerTools,
+	registry: McpRegistry,
+	dispatch: McpDispatch,
+	kind = "MCP server",
+	workspace?: McpResultWorkspace,
+): Extension => {
+	const { host } = new URL(binding.url)
+	const registrations: Array<ToolRegistration> = []
+	for (const [name, { binding: owner, tool }] of registry.byName) {
+		if (owner.name !== binding.name) {
+			continue
+		}
+		const { description, parameters, outputSchema } = mcpToolDeclaration(tool)
+		registrations.push({
+			name,
+			description,
+			parameters,
+			...(outputSchema === undefined ? {} : { structuredOutputSchema: outputSchema }),
+			deferred: true,
+			outputLimits: MODEL_TEXT_LIMITS,
+			execute: async (args, api, context) => {
+				const turn = workspace?.admittedTurn()
+				const signal = context.abortSignal
+				const outcome = await dispatch(binding, tool, isJsonObject(args) ? args : {}, signal)
+				if (!outcome.ok) {
+					return { output: [{ type: "text" as const, text: outcome.message }], isError: true }
+				}
+				const structured = isJsonValue(outcome.structuredContent)
+					? outcome.structuredContent
+					: undefined
+				let prepared: Awaited<ReturnType<typeof prepareMcpToolResult>> | undefined
+				if (
+					workspace !== undefined &&
+					turn !== undefined &&
+					(structured !== undefined || outcome.content.some(({ type }) => type === "image"))
+				) {
+					// Nested scripts receive their existing typed or schema-less output.
+					const input = (await api.getTask(api.taskId, context))?.input
+					if (isJsonObject(input) && input["kind"] === "model") {
+						signal?.throwIfAborted()
+						prepared = await prepareMcpToolResult(
+							outcome,
+							{ turn, taskId: api.taskId },
+							(files) => workspace.saveFiles(files, turn, api.taskId, signal),
+							true,
+						)
+					}
+				}
+				const blocks = prepared?.content ?? [...outcome.content]
+				const isError = prepared?.isError ?? outcome.isError
+				return {
+					output: boundModelOutput(
+						blocks.length === 0 && structured !== undefined
+							? [{ type: "text" as const, text: JSON.stringify(structured) }]
+							: blocks,
+						`The result of ${tool.name}`,
+					),
+					isError,
+					...(prepared?.truncated === true
+						? {
+								diagnostics: [
+									{
+										severity: "warn" as const,
+										code: "truncated",
+										message: "The tool result was truncated.",
+									},
+								],
+							}
+						: {}),
+					// Pi resolves a typed script call whenever it has a structured value.
+					...(!isError && outputSchema !== undefined && structured !== undefined
+						? { structuredOutput: structured }
+						: {}),
+				}
+			},
+		})
+	}
+	return {
+		name: `${MCP_EXTENSION_PREFIX}${binding.name}`,
+		namespace: {
+			name: binding.name,
+			description:
+				tools.status === "listed"
+					? `${kind} at ${host}.`
+					: `${kind} at ${host}. Its tools are not available: ${tools.reason}.`,
+		},
+		tools: registrations,
+	}
+}

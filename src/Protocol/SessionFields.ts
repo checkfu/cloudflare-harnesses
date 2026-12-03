@@ -1,0 +1,74 @@
+import * as Schema from "effect/Schema"
+import * as SchemaTransformation from "effect/SchemaTransformation"
+import {
+	McpServerName,
+	PositiveInt,
+	ResourceId,
+	TextBlock,
+	ToolRejection,
+} from "@checkfu/sdk/Schemas"
+import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
+
+export {
+	ModelUsage,
+	MessageText,
+	NonNegativeInt,
+	PositiveInt,
+	ResourceId,
+	ToolRejection,
+} from "@checkfu/sdk/Schemas"
+export type { TextBlock } from "@checkfu/sdk/Schemas"
+export { MAX_IDENTIFIER_LENGTH } from "@checkfu/sdk/Schemas"
+export { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "./Limits.ts"
+
+export const ModelReplyBlockLengths = Schema.Array(PositiveInt).check(
+	Schema.isMinLength(2),
+	Schema.isMaxLength(MAX_MESSAGE_TEXT_LENGTH),
+)
+
+export const MAX_TOOL_INPUT_JSON_LENGTH = 16_384
+export const MAX_ACTION_INPUT_JSON_LENGTH = 65_536
+export const MAX_TOOL_RESULT_TEXT_LENGTH = 16_384
+export const MAX_TURN_TOOL_TEXT_LENGTH = 131_072
+
+export const ToolInput = Schema.String.check(Schema.isMaxLength(MAX_TOOL_INPUT_JSON_LENGTH)).pipe(
+	Schema.decodeTo(Schema.Unknown, SchemaTransformation.fromJsonString()),
+	Schema.decodeTo(Schema.JsonObject),
+)
+
+export const ActionInput = Schema.String.check(
+	Schema.isMaxLength(MAX_ACTION_INPUT_JSON_LENGTH),
+).pipe(
+	Schema.decodeTo(Schema.Unknown, SchemaTransformation.fromJsonString()),
+	Schema.decodeTo(Schema.JsonObject),
+)
+
+export const ToolResultText = Schema.String.check(Schema.isMaxLength(16_384))
+
+export const ToolUse = Schema.Struct({
+	type: Schema.Literal("tool_use"),
+	tool_use_id: ResourceId,
+	name: ResourceId,
+	input: ToolInput,
+	truncated: Schema.optionalKey(Schema.Literal(true)),
+	mcp_server_name: Schema.optionalKey(McpServerName),
+	evaluated_permission: Schema.optionalKey(Schema.Literal("allow")),
+})
+export type ToolUse = typeof ToolUse.Type
+
+export const ToolResult = Schema.Struct({
+	type: Schema.Literal("tool_result"),
+	tool_use_id: ResourceId,
+	content: Schema.Array(TextBlock),
+	is_error: Schema.Boolean,
+	truncated: Schema.optionalKey(Schema.Literal(true)),
+	rejected: Schema.optionalKey(ToolRejection),
+	mcp: Schema.optionalKey(Schema.Literal(true)),
+})
+export type ToolResult = typeof ToolResult.Type
+
+export const ToolEvent = Schema.Union([ToolUse, ToolResult])
+export type ToolEvent = typeof ToolEvent.Type
+
+export const Unattended = Schema.Struct({ custom_tools: Schema.Literals(["refuse", "wait"]) })
+export type Unattended = typeof Unattended.Type

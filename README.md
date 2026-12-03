@@ -1,0 +1,33 @@
+# Agent harnesses for Cloudflare Workers
+
+Run coding agents with one session API for streaming replies, approving tools, and resuming turns after a restart.
+
+| Harnesses                                   | Where they run                                              |
+| ------------------------------------------- | ----------------------------------------------------------- |
+| Pi, DeepSeek, OpenCode                      | Durable Objects                                             |
+| Codex, Claude Code, Antigravity, Grok Build | Containers                                                  |
+| Your own harness                            | Your HTTPS service, with a Durable Object tracking the turn |
+
+## Get started
+
+```sh
+npm install @checkfu/cloudflare-harnesses effect@4.1.7
+```
+
+Enable `nodejs_compat`. Run `makeHarnessSession` inside a SQLite Durable Object and forward its alarm to the session. Your app supplies credentials, workspace access, and tools. [Working example](test/standalone/worker.mjs) · [Model providers](Providers.md)
+
+Use the `/alchemy` entry point with Alchemy or `/workerd` with Rolldown. For container harnesses, build `container/Dockerfile` with the installed package as the build context. The `makeNativeContainer` helper wires the private relay.
+
+To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. [Example handler](test/standalone/worker.mjs)
+
+## Run checks
+
+Use Node 24 and the Bun version in `package.json`.
+
+```sh
+bun install --frozen-lockfile
+bun install --cwd container --frozen-lockfile
+bun run verify
+```
+
+CI tests the packed release in Workerd and Docker. A matching `vX.Y.Z` tag on `main` publishes the verified archive to npm and GitHub.
