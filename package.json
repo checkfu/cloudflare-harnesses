@@ -64,7 +64,9 @@
 	},
 	"devDependencies": {
 		"@alchemy.run/cloudflare": "https://pkg.alchemy.run/@alchemy.run/cloudflare/-/e1dd1b2d61a0b7e27472c351591ac6bef25cddd8b452174dcda95afec05d41c2.tgz",
+		"@effect/platform-node": "4.1.7",
 		"@effect/tsgo": "0.73.2",
+		"@effect/vitest": "4.1.7",
 		"@types/node": "26.6.6",
 		"alchemy": "https://pkg.alchemy.run/alchemy/-/58b0f6b458bd4262d6f1cfcbd1d959b16e63df770538827cfe8ff55718ec78dd.tgz",
 		"rolldown": "1.2.16",
