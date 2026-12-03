@@ -1,0 +1,43 @@
+name: Verify Checkfu harnesses with the verified harness archive
+
+on:
+  push:
+    branches: [verify/checkfu-harnesses]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  harnesses:
+    name: Verify (harnesses)
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-packages
+          run-id: 47161839926
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-packages
+      - name: Run the registered harness journeys
+        working-directory: checkfu
+        timeout-minutes: 42
+        env:
+          CHECKFU_RELEASE_CANDIDATES: ${{ runner.temp }}/candidate-packages/qualified.json
+          CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
+          CHECKFU_LOG_DOCKER_READINESS: "1"
+
+        run: |
+          export CHECKFU_RELEASE_CANDIDATES_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$CHECKFU_RELEASE_CANDIDATES" | openssl base64 -A)"
+          bun run verify harnesses
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verification-harnesses
+          path: ${{ runner.temp }}/verification/
+          include-hidden-files: true
