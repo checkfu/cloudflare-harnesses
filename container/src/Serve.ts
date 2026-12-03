@@ -149,6 +149,7 @@ const server = createServer((request, response) => {
 		response.writeHead(200, { "content-type": "application/json" }).end(encoding.value)
 	})()
 		.catch((error: unknown) => {
+			console.error(error)
 			if (!response.destroyed && !response.headersSent) {
 				const reason = isNativeEngineFailure(error)
 					? error.reason

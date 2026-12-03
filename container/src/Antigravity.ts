@@ -54,7 +54,7 @@ const runSdk = async (
 			detached: true,
 			forceKillAfter,
 			stdin: Stream.make(new TextEncoder().encode(JSON.stringify(input))),
-			stderr: "ignore",
+			stderr: "inherit",
 		})
 		const chunks: Array<Uint8Array> = []
 		let bytes = 0

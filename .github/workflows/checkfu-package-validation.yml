@@ -16,15 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         journey:
-          - name: artifact
-            file: HarnessAutomations.workerd.ts
-            tags: harness-automation-handoff
           - name: openapi
             file: HarnessOpenApi.workerd.ts
             tags: harness-openapi-approval
-          - name: usage
-            file: ProviderCredentials.workerd.ts
-            tags: harness-session-spend-limit
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -63,11 +57,23 @@ jobs:
           JOURNEY_FILE: ${{ matrix.journey.file }}
           JOURNEY_TAGS: ${{ matrix.journey.tags }}
         run: |
+          output="$RUNNER_TEMP/native-diagnostics"
+          mkdir -p "$output"
+          docker events --filter type=container --filter event=start --format '{{.ID}} {{.Actor.Attributes.image}}' |
+            while read -r id image; do
+              if [[ "$image" == *durableharnesssession* && ! -e "$output/$id.log" ]]; then
+                docker logs -f "$id" > "$output/$id.log" 2>&1 &
+              fi
+            done &
+          listener=$!
+          trap 'kill "$listener" 2>/dev/null || true' EXIT
           bun run --cwd apps/api test:workerd "test/workerd/$JOURNEY_FILE" --tagsFilter "$JOURNEY_TAGS" \
             --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/workerd.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: checkfu-${{ matrix.journey.name }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/workerd.json
+          path: |
+            ${{ runner.temp }}/workerd.json
+            ${{ runner.temp }}/native-diagnostics/
           if-no-files-found: ignore

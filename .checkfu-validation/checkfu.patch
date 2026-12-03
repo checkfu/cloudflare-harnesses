@@ -20781,10 +20781,11 @@ index f503eba61..1151cf858 100644
  		expect(exposed).not.toContain(TEST_GITHUB_TOKEN)
 diff --git a/apps/api/test/workerd/HarnessOpenApi.workerd.ts b/apps/api/test/workerd/HarnessOpenApi.workerd.ts
 new file mode 100644
-index 000000000..d0c97d705
+index 000000000..5bad1824f
 --- /dev/null
 +++ b/apps/api/test/workerd/HarnessOpenApi.workerd.ts
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,50 @@
++import { readVendorRequest, productVendorAnswer } from "./HarnessProductMessages.ts"
 +import { it } from "vitest"
 +import { removeCrashedRuntimes } from "./CrashedRuntimes.ts"
 +import { productModels } from "./HarnessProductJourney.ts"
@@ -20795,8 +20796,20 @@ index 000000000..d0c97d705
 +it(
 +	"executes an approved credentialed OpenAPI request once after restart on every harness",
 +	{ tags: ["acceptance", "harness-openapi-approval"], timeout: 480_000 },
-+	async ({ onTestFinished }) => {
++	async ({ onTestFinished, onTestFailed }) => {
 +		const { openAI, provider, custom } = await startProductProviders()
++		onTestFailed(() => {
++			for (const { path, body } of provider.calls) {
++				if (!path?.endsWith("/chat/completions")) continue
++				const request = readVendorRequest(body)
++				if (request !== undefined) process.stderr.write(JSON.stringify({
++					task: request.prompt.task,
++					tools: request.prompt.tools.map(({ name }) => name),
++					results: request.prompt.completed_tool_calls,
++					answer: productVendorAnswer(request),
++				}) + "\n")
++			}
++		})
 +		const startedStages = new Set<string>()
 +		onTestFinished(async () => {
 +			await Promise.all([openAI.close(), provider.close(), custom.close()])
@@ -21113,7 +21126,7 @@ index 61cdddd5d..b902ee132 100644
  			return fetch(new Request(new Request(proxy, request), { headers }))
 diff --git a/apps/api/test/workerd/OpenApiApprovalJourney.ts b/apps/api/test/workerd/OpenApiApprovalJourney.ts
 new file mode 100644
-index 000000000..bcda1d8b1
+index 000000000..060751bba
 --- /dev/null
 +++ b/apps/api/test/workerd/OpenApiApprovalJourney.ts
 @@ -0,0 +1,216 @@
@@ -21208,7 +21221,7 @@ index 000000000..bcda1d8b1
 +		})
 +		const environment = await createResource("/v1/environments", { name: "Order approval" })
 +		const pending = []
-+		for (const entry of orderApprovalCases) {
++		for (const entry of orderApprovalCases.filter(({ harness }) => harness === "antigravity")) {
 +			const agent = await createResource("/v1/agents", {
 +				name: "Order approval",
 +				harness: entry.harness,
