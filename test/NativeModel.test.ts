@@ -241,51 +241,92 @@ it.each([
 	},
 )
 
-it("keeps the Chat Completions finish frame private until the following usage is settled", async () => {
-	const encode = new TextEncoder()
-	const decode = new TextDecoder()
-	const reply = 'data: {"choices":[{"index":0,"delta":{"content":"Gateway reply"}}]}\n\n'
-	const finish = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
-	const tail = Promise.withResolvers<void>()
-	const settled = vi.fn(async () => {})
-	const body = new ReadableStream<Uint8Array>({
-		start(controller) {
-			controller.enqueue(encode.encode(reply + finish))
-		},
-		async pull(controller) {
-			await tail.promise
-			controller.enqueue(
-				encode.encode(
-					'data: {"choices":[],"usage":{"prompt_tokens":19,"completion_tokens":7}}\n\ndata: [DONE]\n\n',
-				),
+it.each([
+	{
+		provider: "openai-completions",
+		first: 'data: {"choices":[{"index":0,"delta":{"content":"Gateway reply"}}]}\n\n',
+		held: 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
+		end: 'data: {"choices":[],"usage":{"prompt_tokens":19,"completion_tokens":7}}\n\ndata: [DONE]\n\n',
+		cache: 0,
+	},
+	{
+		provider: "openai",
+		first: 'data: {"type":"response.output_item.added","item":{"type":"function_call","name":"lookup"}}\n\n',
+		held: 'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"lookup","arguments":"{}"}}\n\n',
+		end: 'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":21,"output_tokens":7,"input_tokens_details":{"cached_tokens":2}}}}\n\n',
+		cache: 2,
+	},
+	{
+		provider: "openai",
+		first: 'data: {"type":"response.function_call_arguments.delta","delta":"{}"}\n\n',
+		held: 'data: {"type":"response.function_call_arguments.done","arguments":"{}"}\n\n',
+		end:
+			'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"lookup","arguments":"{}"}}\n\n' +
+			'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":21,"output_tokens":7,"input_tokens_details":{"cached_tokens":2}}}}\n\n',
+		cache: 2,
+	},
+] as const)(
+	"settles $provider usage before forwarding a frame that can close the SDK step",
+	async ({ provider, first, held, end, cache }) => {
+		const encode = new TextEncoder()
+		const decode = new TextDecoder()
+		const tail = Promise.withResolvers<void>()
+		const settled = vi.fn(async () => {})
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(encode.encode(first + held))
+			},
+			async pull(controller) {
+				await tail.promise
+				controller.enqueue(encode.encode(end))
+				controller.close()
+			},
+		})
+		const reader = meteredModelStream(
+			body,
+			provider,
+			{ active: () => true, signal: AbortSignal.timeout(5000) },
+			settled,
+		).getReader()
+		expect(decode.decode((await reader.read()).value)).toBe(first)
+		let forwarded = false
+		const frame = reader.read().then((value) => {
+			forwarded = true
+			return value
+		})
+		try {
+			await setImmediate()
+			expect(forwarded).toBe(false)
+			tail.resolve()
+			expect(decode.decode((await frame).value)).toBe(held)
+			expect(settled).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ input_tokens: 19, output_tokens: 7, cache_read_input_tokens: cache }),
 			)
-			controller.close()
-		},
-	})
-	const reader = meteredModelStream(
+			let responseTail = ""
+			for (let read = await reader.read(); !read.done; read = await reader.read()) {
+				responseTail += decode.decode(read.value)
+			}
+			expect(responseTail).toBe(end)
+		} finally {
+			tail.resolve()
+			await reader.cancel()
+		}
+	},
+)
+
+it.each(["", "data: [DONE]\n\n"])("withholds a Responses tool when the provider omits the terminal event (%j)", async (end) => {
+	const tool = 'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"lookup","arguments":"{}"}}\n\n'
+	const settle = vi.fn(async () => {})
+	const body = new Response(tool + end).body
+	if (body === null) throw new Error("Missing fixture response body.")
+	const result = meteredModelStream(
 		body,
-		"openai-completions",
+		"openai",
 		{ active: () => true, signal: AbortSignal.timeout(5000) },
-		settled,
+		settle,
 	).getReader()
-	expect(decode.decode((await reader.read()).value)).toBe(reply)
-	let finishReceived = false
-	const terminal = reader.read().then((frame) => {
-		finishReceived = true
-		return frame
-	})
-	try {
-		await setImmediate()
-		expect(finishReceived).toBe(false)
-		tail.resolve()
-		expect(decode.decode((await terminal).value)).toBe(finish)
-		expect(settled).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ input_tokens: 19, output_tokens: 7 }),
-		)
-	} finally {
-		tail.resolve()
-		await reader.cancel()
-	}
+	await expect(result.read()).rejects.toThrow("The provider ended the tool response before its terminal event.")
+	expect(settle).toHaveBeenCalledExactlyOnceWith()
 })
 
 it("pins vendor Chat Completions and settles real work separately from Grok's local session title", async () => {
