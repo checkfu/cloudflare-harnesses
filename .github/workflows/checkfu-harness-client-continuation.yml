@@ -1,0 +1,44 @@
+name: Verify Checkfu SDK and MCP journeys
+
+on:
+  push:
+    branches: [verify/checkfu-harness-client-continuation]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  journeys:
+    name: Verify coding-sdk-mcp
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: 15763957288
+          path: ${{ runner.temp }}/candidate-packages
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: 47183573732
+      - name: Repeat the registered journeys on the same candidate
+        timeout-minutes: 16
+        working-directory: checkfu
+        env:
+          CHECKFU_LOG_DOCKER_READINESS: "1"
+          CHECKFU_RELEASE_CANDIDATES: ${{ runner.temp }}/candidate-packages/qualified.json
+          CHECKFU_RELEASE_CANDIDATES_INTEGRITY: "sha512-vcwEWorN/V462a353mdsPLXkGgIIL1+ima4MBZPCm9TrU1lVKX0i3kZb1kQvTz/7Kgq0bD2JFyyPD7V454bKzA=="
+          CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
+        run: |
+          test "$(git rev-parse HEAD)" = 16512cabd4f3b33324e096e2584fc2ee744cea5a
+          bun run verify coding-sdk-mcp
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verification-coding-sdk-mcp
+          path: ${{ runner.temp }}/verification/
+          include-hidden-files: true
