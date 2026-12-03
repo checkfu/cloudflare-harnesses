@@ -1,0 +1,69 @@
+name: Prepare the Checkfu qualification source
+description: Install the verified private archive in an isolated Checkfu checkout.
+runs:
+  using: composite
+  steps:
+    - id: base
+      shell: bash
+      run: echo "sha=$(cat .checkfu-validation/checkfu-base)" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        repository: checkfu/checkfu
+        ref: ${{ steps.base.outputs.sha }}
+        path: checkfu
+        persist-credentials: false
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      with:
+        bun-version-file: checkfu/package.json
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        dependency=/tmp/checkfu-qualification-harnesses-v004
+        mkdir -p "$dependency"
+        gh run download 47208397426 --repo "$GITHUB_REPOSITORY" --name verified-package --dir "$dependency"
+        (cd "$dependency" && sha256sum -c "$GITHUB_WORKSPACE/.checkfu-validation/SHA256SUMS")
+        patch="$GITHUB_WORKSPACE/.checkfu-validation/checkfu.patch"
+        git -C checkfu apply --check "$patch"
+        git -C checkfu apply "$patch"
+        python3 - "$dependency" <<'PY'
+        import base64
+        import hashlib
+        import json
+        import sys
+        from pathlib import Path
+        manifest = Path("checkfu/package.json")
+        lock = Path("checkfu/bun.lock")
+        catalog = json.loads(manifest.read_text())["workspaces"]["catalog"]
+        original = catalog["@checkfu/cloudflare-harnesses"].removeprefix("file:")
+        dependency = sys.argv[1] + "/checkfu-cloudflare-harnesses-0.0.4.tgz"
+        for file, expected in ((manifest, 1), (lock, 2)):
+            source = file.read_text()
+            if source.count(original) != expected:
+                raise SystemExit(f"Expected {expected} references to the harness archive in {file}")
+            source = source.replace(original, dependency)
+            if file == lock:
+                prefix = '    "@checkfu/cloudflare-harnesses": ['
+                lines = source.splitlines(keepends=True)
+                matches = [index for index, line in enumerate(lines) if line.startswith(prefix)]
+                if len(matches) != 1:
+                    raise SystemExit("Expected one harness package in bun.lock")
+                index = matches[0]
+                staged = "sha512-Hjm6c7BPfcfBMdIeJbJE+gHMF3McvZ6xmqMeo3ZdJx7gw1ndbDVWvLH3QSLHvZmGnaNRoBpD/8TKCN/7ydG+aw=="
+                hosted = "sha512-" + base64.b64encode(hashlib.sha512(Path(dependency).read_bytes()).digest()).decode()
+                if lines[index].count(staged) != 1:
+                    raise SystemExit("Expected the locally verified archive integrity")
+                lines[index] = lines[index].replace(staged, hosted)
+                source = "".join(lines)
+            file.write_text(source)
+        PY
+        git -C checkfu add -A
+        GIT_AUTHOR_DATE=2026-12-03T22:16:00Z GIT_COMMITTER_DATE=2026-12-03T22:16:00Z \
+          git -C checkfu -c user.name='Checkfu CI' -c user.email='ci@checkfu.com' commit --quiet -m 'Qualify Checkfu with the verified harness tarball'
+        bun install --cwd checkfu --frozen-lockfile --ignore-scripts
+        git -C checkfu status --short
+        git -C checkfu log -1 --format='%H %T %s'

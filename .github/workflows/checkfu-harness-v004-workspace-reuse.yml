@@ -1,0 +1,34 @@
+name: Verify Session workspace reuse with harnesses 0.0.4
+
+on:
+  push:
+    branches: [verify/checkfu-harness-v004-workspace-reuse]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  browser:
+    name: Verify saved workspace reuse in Chrome
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - name: Exercise the workspace reuse journey
+        working-directory: checkfu
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          export CHECKFU_REQUIRE_BROWSER=1
+          "$CHROME_PATH" --version
+          bun run --cwd apps/app build
+          bun run --cwd apps/app test test/browser-session-navigation.test.ts --tagsFilter browser-session-reuse-workspace --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/workspace-reuse.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: workspace-reuse
+          path: ${{ runner.temp }}/workspace-reuse.json
+          if-no-files-found: warn
