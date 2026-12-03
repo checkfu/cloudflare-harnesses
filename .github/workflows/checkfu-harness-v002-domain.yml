@@ -1,0 +1,27 @@
+name: Prove the Checkfu model on the corrected harness integration
+
+on:
+  push:
+    branches: [verify/checkfu-harness-v002-domain]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  domain:
+    name: Verify the unified Checkfu model
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - name: Prove locked rules and replay the production handlers
+        working-directory: checkfu
+        env:
+          CHECKFU_PROVE: "1"
+        run: |
+          bun run --cwd packages/domain test test/Checkfu.verify.test.ts test/Checkfu.story.test.ts test/EnsureTurnStarted.test.ts
+          git diff --exit-code
