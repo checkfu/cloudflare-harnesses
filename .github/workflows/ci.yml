@@ -81,7 +81,23 @@ jobs:
           spec="@checkfu/cloudflare-harnesses@$version"
           expected="sha512-$(openssl dgst -sha512 -binary "${artifact[0]}" | openssl base64 -A)"
           if actual=$(npm view "$spec" dist.integrity); then
-            [[ "$actual" == "$expected" ]] || { echo "Registry already has different bytes for $spec" >&2; exit 1; }
+            if [[ "$actual" != "$expected" ]]; then
+              # npm can use different gzip encoders. Compare the complete tar contents
+              # and attach the exact registry archive to the GitHub release.
+              directory="$(mktemp -d)"
+              filename="$(npm pack "$spec" --ignore-scripts --pack-destination "$directory" --silent)"
+              published="$directory/$filename"
+              integrity="sha512-$(openssl dgst -sha512 -binary "$published" | openssl base64 -A)"
+              [[ "$integrity" == "$actual" ]]
+              gzip -dc "${artifact[0]}" > "$directory/verified.tar"
+              gzip -dc "$published" > "$directory/published.tar"
+              cmp -s "$directory/verified.tar" "$directory/published.tar" || {
+                echo "Registry already has different package contents for $spec" >&2
+                exit 1
+              }
+              cp "$published" "${artifact[0]}"
+              sha256sum "${artifact[0]}" > SHA256SUMS
+            fi
           else
             npm publish "./${artifact[0]}" --access public --ignore-scripts
           fi
