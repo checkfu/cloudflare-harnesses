@@ -18,6 +18,8 @@ import { failedHarnessTurn, interruptedTurn, unavailableModelCredential } from "
 import type { AlternateHarness, HarnessDriverOutcome, HarnessTurnDriver } from "./HarnessTurn.ts"
 
 const HARNESS = "checkfu-session-harness"
+const MODEL_BINDING = "harness-model-binding"
+const LAST_OPERATION = "harness-last-operation"
 const requestKey = (id: string) => `harness-operation:${id}`
 const outcomeKey = (id: string) => `harness-outcome:${id}`
 const pauseKey = (id: string) => `harness-paused:${id}`
@@ -37,6 +39,24 @@ const readPause = readHarnessRecord(HarnessPauseRow)
 const readOutcome = readHarnessRecord(HarnessSettledTurn)
 const readUsage = readHarnessRecord(ModelUsage)
 const readReported = readHarnessRecord(Schema.Array(Schema.String))
+const ModelBinding = Schema.Struct({
+	provider: HarnessTurnRequest.fields.provider,
+	modelId: HarnessTurnRequest.fields.modelId,
+	modelCredentialId: HarnessTurnRequest.fields.modelCredentialId,
+})
+type ModelBinding = typeof ModelBinding.Type
+const readModelBinding = readHarnessRecord(ModelBinding)
+
+const modelBindingOf = ({ provider, modelId, modelCredentialId }: ModelBinding): ModelBinding => ({
+	provider,
+	modelId,
+	...(modelCredentialId === undefined ? {} : { modelCredentialId }),
+})
+
+const sameModelBinding = (left: ModelBinding, right: ModelBinding): boolean =>
+	left.provider === right.provider &&
+	left.modelId === right.modelId &&
+	left.modelCredentialId === right.modelCredentialId
 
 type AlternateTurnRequest = HarnessTurnRequest & { readonly harness: AlternateHarness }
 type DurableStorage = WorkerObjectState["storage"]
@@ -109,6 +129,10 @@ export const makeAlternateTurns = (
 			turnOperationId(pending.turn) === id
 			? pending
 			: undefined
+	}
+	const lastRequest = () => {
+		const id = storage.kv.get<unknown>(LAST_OPERATION)
+		return typeof id === "string" ? request(id) : undefined
 	}
 	const history = (input: HarnessTurnRequest) => {
 		if (input.published !== undefined) {
@@ -377,10 +401,22 @@ export const makeAlternateTurns = (
 		) {
 			return mismatch()
 		}
+		const binding = readModelBinding(storage.kv, MODEL_BINDING)
+		const previousBinding = binding ?? lastRequest()
+		if (previousBinding !== undefined && !sameModelBinding(previousBinding, pending)) {
+			return failedHarnessTurn(
+				"harness_model_mismatch",
+				"This runtime session uses a different model or credential.",
+				true,
+			)
+		}
 		storage.transactionSync(() => {
+			if (binding === undefined) {
+				storage.kv.put(MODEL_BINDING, modelBindingOf(pending))
+			}
 			storage.kv.put(HARNESS, input.harness)
 			storage.kv.put(requestKey(id), pending)
-			storage.kv.put("harness-last-operation", id)
+			storage.kv.put(LAST_OPERATION, id)
 		})
 		const cancellation: TurnCancellation = { controller: new AbortController() }
 		const { signal } = cancellation.controller
@@ -475,8 +511,7 @@ export const makeAlternateTurns = (
 		},
 		abort,
 		alarm: async () => {
-			const id = storage.kv.get<string>("harness-last-operation")
-			const pending = id === undefined ? undefined : request(id)
+			const pending = lastRequest()
 			if (pending !== undefined) {
 				reported(pending.operationId)
 				const cancelled = fence.isCancelled(pending.operationId)

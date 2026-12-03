@@ -110,6 +110,10 @@ export class Session extends DurableObject {
 				settlement: this.ctx.storage.kv.get("settlement"),
 			})
 		}
+		if (pathname === "/deepseek/restore-legacy-binding") {
+			this.ctx.storage.kv.delete("harness-model-binding")
+			return Response.json({ ok: true })
+		}
 		if (pathname === "/answer") {
 			const { id, answer } = await request.json()
 			return Response.json(await Effect.runPromise(session.answerCall(id, answer)))

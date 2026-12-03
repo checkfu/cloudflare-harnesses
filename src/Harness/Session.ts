@@ -40,7 +40,11 @@ export type HarnessSessionOptions =
 	| (PiSessionOptions & { readonly harness: "pi" })
 	| (AlternateSessionOptions & { readonly harness: AlternateHarness })
 
-/** Pin a named SQLite Durable Object to the harness selected by your application. */
+/**
+ * Pin a named SQLite Durable Object to the harness selected by your application.
+ * Alternate harnesses also pin their provider, model, and credential on first admission.
+ * Start a new runtime generation when that binding changes.
+ */
 export const makeHarnessSession = (
 	options: HarnessSessionOptions,
 ): Effect.Effect<RelayHarnessSession> =>
