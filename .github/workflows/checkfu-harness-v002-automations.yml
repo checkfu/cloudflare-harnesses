@@ -1,0 +1,43 @@
+name: Verify the Checkfu Automation journeys on another runner
+
+on:
+  push:
+    branches: [verify/checkfu-harness-v002-automations]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  automations:
+    name: Verify the Checkfu Automation journeys
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: 15767622637
+          path: ${{ runner.temp }}/candidate-packages
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: 47191406447
+      - name: Repeat the registered Automation journeys on the same candidate
+        timeout-minutes: 24
+        working-directory: checkfu
+        env:
+          CHECKFU_RELEASE_CANDIDATES: ${{ runner.temp }}/candidate-packages/qualified.json
+          CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
+        run: |
+          test "$(git rev-parse HEAD)" = ea342f91c9b74c6fdb9dd18d3fec48404fea229e
+          export CHECKFU_RELEASE_CANDIDATES_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$CHECKFU_RELEASE_CANDIDATES" | openssl base64 -A)"
+          bun run verify harness-automations
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verification-harness-automations
+          path: ${{ runner.temp }}/verification/
+          include-hidden-files: true
