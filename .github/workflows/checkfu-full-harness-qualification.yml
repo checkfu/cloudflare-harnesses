@@ -1,0 +1,152 @@
+name: Qualify Checkfu with the verified harness archive
+
+on:
+  push:
+    branches: [verify/checkfu-full-harness-qualification]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  packages:
+    name: Qualify the installed clients
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    outputs:
+      groups: ${{ steps.package.outputs.groups }}
+      integrity: ${{ steps.package.outputs.integrity }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - id: package
+        working-directory: checkfu
+        run: |
+          bun --eval 'import {groupNames} from "./tools/release/Verification.ts"; console.log("groups=" + JSON.stringify(groupNames))' >> "$GITHUB_OUTPUT"
+          bun run release:build --qualify "$RUNNER_TEMP/candidate-packages"
+          printf 'integrity=sha512-%s\n' "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/candidate-packages/qualified.json" | openssl base64 -A)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
+        with:
+          name: candidate-packages
+          path: ${{ runner.temp }}/candidate-packages/
+          if-no-files-found: error
+
+  journeys:
+    name: Verify (${{ matrix.group }})
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.packages.outputs.groups) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.packages.outputs.artifact_id }}
+          path: ${{ runner.temp }}/candidate-packages
+          merge-multiple: true
+      - if: matrix.group == 'browser'
+        name: Check the dashboard and its browser tests
+        working-directory: checkfu
+        run: |
+          bun run --cwd apps/app typecheck
+          google-chrome --version
+      - name: Run the registered journey
+        working-directory: checkfu
+        timeout-minutes: ${{ matrix.group == 'harnesses' && 24 || (matrix.group == 'browser' || matrix.group == 'provider-turns' || matrix.group == 'harness-automations') && 16 || 10 }}
+        env:
+          VERIFY_GROUP: ${{ matrix.group }}
+          CHECKFU_RELEASE_CANDIDATES: ${{ runner.temp }}/candidate-packages/qualified.json
+          CHECKFU_RELEASE_CANDIDATES_INTEGRITY: ${{ needs.packages.outputs.integrity }}
+          CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
+        run: bun run verify "$VERIFY_GROUP"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verification-${{ matrix.group }}
+          path: ${{ runner.temp }}/verification/
+          include-hidden-files: true
+
+  domain:
+    name: Domain (${{ matrix.shard.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.shard.name == 'checkfu' && 70 || 25 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: checkfu
+            tests: test/Checkfu.verify.test.ts test/Checkfu.story.test.ts test/EnsureTurnStarted.test.ts
+          - name: sessions
+            tests: test/Sessions.verify.test.ts
+          - name: automation-runs
+            tests: test/AutomationRuns.verify.test.ts
+          - name: rest
+            tests: >-
+              --exclude test/Checkfu.verify.test.ts --exclude test/Checkfu.story.test.ts
+              --exclude test/EnsureTurnStarted.test.ts --exclude test/Sessions.verify.test.ts
+              --exclude test/Sessions.replay.verify.test.ts --exclude test/AutomationRuns.verify.test.ts
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - name: Run the Checkfu domain proof shard
+        working-directory: checkfu
+        env:
+          CHECKFU_PROVE: "1"
+          DOMAIN_TESTS: ${{ matrix.shard.tests }}
+        run: |
+          read -r -a tests <<< "$DOMAIN_TESTS"
+          bun run --cwd packages/domain test "${tests[@]}"
+          git diff --exit-code
+
+  review:
+    name: Evaluate the release matrix
+    needs: [packages, journeys]
+    if: always() && needs.packages.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.packages.outputs.artifact_id }}
+          path: ${{ runner.temp }}/candidate-packages
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: verification-*
+          path: ${{ runner.temp }}/journeys
+      - name: Combine the recorded evidence
+        working-directory: checkfu
+        env:
+          CANDIDATE_INTEGRITY: ${{ needs.packages.outputs.integrity }}
+          VERIFY_GROUPS: ${{ needs.packages.outputs.groups }}
+          CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/release-matrix
+        run: |
+          mapfile -t groups < <(node -e 'for (const group of JSON.parse(process.env.VERIFY_GROUPS)) console.log(group)')
+          evidence=()
+          for group in "${groups[@]}"; do
+            file="$RUNNER_TEMP/journeys/verification-$group/$group.json"
+            if [[ -f "$file" ]]; then evidence+=("$file"); fi
+          done
+          bun run verify release "$RUNNER_TEMP/candidate-packages" "$CANDIDATE_INTEGRITY" "${evidence[@]}"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: checkfu-release-matrix
+          path: ${{ runner.temp }}/release-matrix/
+          include-hidden-files: true
