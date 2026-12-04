@@ -22,7 +22,8 @@ import {
 } from "../OpenApi/OpenApiCall.ts"
 import type { ApiRequest } from "../OpenApi/OpenApiCall.ts"
 import { buildRequest } from "../OpenApi/OpenApiRequest.ts"
-import type { ConnectorDiscovery } from "../Harness/ConnectorSearch.ts"
+import { largeConnectorCatalog } from "../Harness/ConnectorSearch.ts"
+import type { ConnectorDefinition, ConnectorDiscovery } from "../Harness/ConnectorSearch.ts"
 import {
 	MAX_TOOL_LIST_BYTES,
 	cacheableTools,
@@ -32,7 +33,15 @@ import {
 	mcpToolDeclaration,
 	withinCatalog,
 } from "./PiMcp.ts"
-import type { McpDispatch, McpRegistry, McpResultWorkspace, McpServerEntry } from "./PiMcp.ts"
+import type {
+	McpDispatch,
+	McpRegistered,
+	McpRegistry,
+	McpResultWorkspace,
+	McpServerEntry,
+} from "./PiMcp.ts"
+import { mcpPermission } from "./PiActions.ts"
+import { schemaFault } from "./PiSchemaFault.ts"
 import type { McpCaller, McpPeer } from "./PiMcpCaller.ts"
 import {
 	MAX_MCP_RESPONSE_BYTES,
@@ -572,39 +581,58 @@ export const makeSessionMcp = (options: {
 			: { vaultId: vault_id, credentialId: credential_id, url, generation }
 	}
 
-	const servers = (declared: ReadonlyArray<AgentTool>) =>
-		withinCatalog(
-			current().servers.map((binding) => {
-				const api = apiOf(binding)
-				const authorization = authorizationOf(binding)
-				return {
-					binding,
-					...(authorization === undefined ? {} : { authorization }),
-					kind: api === undefined ? "MCP server" : "HTTP API",
-					tools:
-						api !== undefined
-							? {
-									status: "listed" as const,
-									tools: api.operations.map((operation) => ({
-										name: operation.name,
-										description: operation.description,
-										inputSchema: operation.input_schema,
-										...(operation.output_schema === undefined
-											? {}
-											: { outputSchema: operation.output_schema }),
-									})),
-								}
-							: (catalogOf(binding)?.catalog ?? {
-									status: "unavailable" as const,
-									reason: "it has not been reached yet",
-								}),
-				}
-			}),
-			declared,
-		)
+	const servers = (): ReadonlyArray<McpServerEntry> =>
+		current().servers.map((binding) => {
+			const api = apiOf(binding)
+			const authorization = authorizationOf(binding)
+			return {
+				binding,
+				...(authorization === undefined ? {} : { authorization }),
+				kind: api === undefined ? "MCP server" : "HTTP API",
+				tools:
+					api !== undefined
+						? {
+								status: "listed" as const,
+								tools: api.operations.map((operation) => ({
+									name: operation.name,
+									description: operation.description,
+									inputSchema: operation.input_schema,
+									...(operation.output_schema === undefined
+										? {}
+										: { outputSchema: operation.output_schema }),
+								})),
+							}
+						: (catalogOf(binding)?.catalog ?? {
+								status: "unavailable" as const,
+								reason: "it has not been reached yet",
+							}),
+			}
+		})
 
-	const declared = options.agentTools()
-	let registry: McpRegistry = mcpRegistry(servers(declared), declared)
+	const discoverCatalog = () => {
+		const declared = options.agentTools()
+		const discovered = servers()
+		const scriptCatalog = withinCatalog(discovered, declared)
+		const original = mcpRegistry(scriptCatalog, declared)
+		// A parked turn can already refer to the model aliases from the script-sized catalog.
+		const registry = scriptCatalog.every((entry, index) => entry === discovered[index])
+			? original
+			: mcpRegistry(
+					discovered,
+					declared,
+					Array.from(original.byName.values(), ({ names }) => names),
+				)
+		return {
+			discovered,
+			registry,
+			scriptSources: new Set(
+				scriptCatalog.flatMap(({ binding, tools }) =>
+					tools.status === "listed" ? [binding.name] : [],
+				),
+			),
+		}
+	}
+	let registry: McpRegistry = discoverCatalog().registry
 
 	const send = options.fetch ?? fetch
 
@@ -697,11 +725,44 @@ export const makeSessionMcp = (options: {
 				)
 	}
 
+	const describeTool = async (
+		name: string,
+		{ binding, tool, authorization }: McpRegistered,
+		turn: number,
+		signal?: AbortSignal,
+	): Promise<ConnectorDefinition | undefined> => {
+		const admitted = () =>
+			refusal(binding, turn, signal) === undefined &&
+			mcpPermission(options.agentTools(), binding.name, tool) !== null
+		if (!admitted() || schemaFault(tool.inputSchema) !== null) {
+			return undefined
+		}
+		const { vault_id, credential_id } = binding
+		if (credential_id !== null) {
+			const authorize = options.vaults.authorization
+			if (vault_id === null || authorize === undefined || authorization == null) {
+				return undefined
+			}
+			const generation = await withMcpDeadline(
+				(deadline) => authorize(vault_id, credential_id, deadline),
+				signal,
+			)
+			if (generation !== authorization.generation || !admitted()) {
+				return undefined
+			}
+		}
+		return {
+			name,
+			input_schema: tool.inputSchema,
+			...(tool.outputSchema !== undefined && schemaFault(tool.outputSchema) === null
+				? { output_schema: tool.outputSchema }
+				: {}),
+		}
+	}
 	const refresh = () => {
-		const declared = options.agentTools()
-		const kept = servers(declared)
-		registry = mcpRegistry(kept, declared)
-		return kept
+		const catalog = discoverCatalog()
+		registry = catalog.registry
+		return catalog
 	}
 	const connectionsOf = (
 		kept: ReadonlyArray<McpServerEntry>,
@@ -718,49 +779,70 @@ export const makeSessionMcp = (options: {
 		}))
 	}
 	const managedCatalog = () => {
-		const kept = refresh()
+		const { discovered, scriptSources } = refresh()
+		const turn = options.admittedTurn()
 		const httpServers = new Set(
-			kept.filter(({ kind }) => kind === "HTTP API").map(({ binding }) => binding.name),
+			discovered.filter(({ kind }) => kind === "HTTP API").map(({ binding }) => binding.name),
 		)
-		const tools = Array.from(
-			registry.byName,
-			([name, { binding, tool, names, permission, authorization }]) => ({
+		const tools = Array.from(registry.byName, ([name, registered]) => {
+			const { binding, tool, names, permission, authorization } = registered
+			return {
 				name,
 				server: binding.name,
 				publicName: names.public,
 				permission,
 				...(authorization === undefined ? {} : { authorization }),
 				...mcpToolDeclaration(tool),
+				...(scriptSources.has(binding.name) ? {} : { scriptDiscoverable: false as const }),
+				describe: (signal: AbortSignal) => describeTool(name, registered, turn, signal),
 				...(httpServers.has(binding.name) ? { structuredOutputOptional: true as const } : {}),
 				execute: (
 					args: Schema.JsonObject,
 					signal: AbortSignal,
 					approved?: ToolAuthorization | null,
 				) => dispatch(binding, tool, args, signal, approved),
-			}),
-		)
-		return { tools, connections: connectionsOf(kept) }
+			}
+		})
+		return { tools, connections: connectionsOf(discovered) }
 	}
 
 	return {
 		managedTools: () => managedCatalog().tools,
 		managedCatalog,
 		extensions: (workspace?: McpResultWorkspace): ReadonlyArray<Extension> => {
-			const kept = refresh()
-			if (kept.length === 0) {
+			const { discovered, scriptSources } = refresh()
+			if (discovered.length === 0) {
 				return []
 			}
+			const names = registry.byName
+			const turn = options.admittedTurn()
+			const tools = Array.from(names, ([name, { tool }]) => ({
+				name,
+				description: tool.description,
+				parameters: tool.inputSchema,
+			}))
+			const describe = (name: string, signal?: AbortSignal) => {
+				const registered = names.get(name)
+				return registered === undefined
+					? Promise.resolve(undefined)
+					: describeTool(name, registered, turn, signal)
+			}
 			return [
-				...kept.map(({ binding, tools, kind }) =>
-					mcpExtension(binding, tools, registry, dispatch, kind, workspace),
+				...discovered.map(({ binding, tools, kind }) =>
+					mcpExtension(
+						binding,
+						tools,
+						registry,
+						dispatch,
+						kind,
+						workspace,
+						scriptSources.has(binding.name),
+					),
 				),
-				mcpSearchExtension({
-					connections: connectionsOf(kept),
-					tools: Array.from(registry.byName, ([name, { tool }]) => ({
-						name,
-						description: tool.description,
-					})),
-				}),
+				mcpSearchExtension(
+					{ connections: connectionsOf(discovered), tools },
+					largeConnectorCatalog(tools) ? describe : undefined,
+				),
 			]
 		},
 		toolOf: (name: string) => registry.toolOf(name),

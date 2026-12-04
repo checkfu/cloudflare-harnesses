@@ -13,8 +13,20 @@ import { SCRIPT_DEADLINE, SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
 import { scriptOutputSchema } from "../Pi/PiToolSchema.ts"
 import { toolParameters } from "../Workspace/Tools.ts"
 import type { WorkspaceTool, WorkspaceToolCall } from "../Workspace/Tools.ts"
-import { connectorSearchTool, parseConnectorSearch, searchConnectors } from "./ConnectorSearch.ts"
-import type { ConnectorCatalog } from "./ConnectorSearch.ts"
+import {
+	CONNECTOR_DEFINITION_UNAVAILABLE,
+	connectorCallTool,
+	connectorDefinitionText,
+	connectorDefinitionTool,
+	connectorSearchTool,
+	connectorSearchWithSchema,
+	decodeConnectorCall,
+	decodeConnectorTool,
+	largeConnectorCatalog,
+	parseConnectorSearch,
+	searchConnectors,
+} from "./ConnectorSearch.ts"
+import type { ConnectorCatalog, ConnectorDefinition } from "./ConnectorSearch.ts"
 import { modelToolText } from "./HarnessTools.ts"
 import type { HarnessToolDeclaration, HarnessToolHost } from "./HarnessTools.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
@@ -44,6 +56,11 @@ interface Config {
 			request: HarnessTurnRequest,
 			signal?: AbortSignal,
 		) => Promise<ConnectorCatalog>
+		readonly describeConnector: (
+			request: HarnessTurnRequest,
+			name: string,
+			signal: AbortSignal,
+		) => Promise<ConnectorDefinition | undefined>
 	}
 	readonly actions: Pick<ReturnType<typeof makeHarnessToolActions>, "invoke" | "ownsResumableCall">
 	readonly readRequest: (operationId: string) => HarnessTurnRequest | undefined
@@ -307,15 +324,64 @@ export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
 	const { host, actions } = options
 	const execute = codeMode(options)
 	const scripts = Semaphore.makeUnsafe(1)
+	const definition = async (request: HarnessTurnRequest, name: string, signal: AbortSignal) => {
+		const found = await host.describeConnector(request, name, signal)
+		return found === undefined ? undefined : connectorDefinitionText(found)
+	}
 	return {
 		list: async (request, signal) => {
 			const available = await host.list(request, signal)
-			const { connections, tools } = await host.connectorCatalog(request, signal)
+			const { connections, tools, canDescribe } = await host.connectorCatalog(request, signal)
+			const names = new Set(tools.map(({ name }) => name))
+			if (
+				canDescribe === true &&
+				largeConnectorCatalog(available.filter(({ name }) => names.has(name)))
+			) {
+				return [
+					...available.filter(({ name }) => !names.has(name)),
+					declaration,
+					connectorSearchWithSchema,
+					connectorDefinitionTool,
+					connectorCallTool,
+				]
+			}
 			return connections.length === 0 && tools.length === 0
 				? [...available, declaration]
 				: [...available, declaration, connectorSearchTool]
 		},
-		call: (request, call, signal) => {
+		call: async (request, call, signal) => {
+			if (call.name === connectorCallTool.name) {
+				const input = decodeConnectorCall(call.arguments)
+				const { tools } = await host.connectorCatalog(request, signal)
+				if (Option.isNone(input) || !tools.some(({ name }) => name === input.value.name)) {
+					return {
+						kind: "result",
+						result: toolError("Choose a tool from the current connector catalog."),
+					}
+				}
+				return host.call(request, { id: call.id, ...input.value }, signal)
+			}
+			if (call.name === connectorDefinitionTool.name) {
+				return actions.invoke(
+					request,
+					call,
+					{
+						name: connectorDefinitionTool.name,
+						server: "",
+						awaits: null,
+						execute: async (arguments_, active) => {
+							const input = decodeConnectorTool(arguments_)
+							const text = Option.isNone(input)
+								? undefined
+								: await definition(request, input.value.name, active)
+							return text === undefined
+								? toolError(CONNECTOR_DEFINITION_UNAVAILABLE)
+								: { content: [{ type: "text", text }], isError: false }
+						},
+					},
+					signal,
+				)
+			}
 			if (call.name === connectorSearchTool.name) {
 				return actions.invoke(
 					request,

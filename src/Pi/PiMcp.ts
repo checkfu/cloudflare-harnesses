@@ -5,13 +5,19 @@ import { isJsonValue } from "@earendil-works/chord/json"
 import { renderToolSample } from "@earendil-works/pi-codemode/declarations"
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable"
 import * as Schema from "effect/Schema"
+import * as Option from "effect/Option"
 import {
+	CONNECTOR_DEFINITION_UNAVAILABLE,
+	connectorDefinitionText,
+	connectorDefinitionTool,
 	connectorSearchExtensionName,
 	connectorSearchTool,
+	connectorSearchWithSchema,
+	decodeConnectorTool,
 	parseConnectorSearch,
 	searchConnectors,
 } from "../Harness/ConnectorSearch.ts"
-import type { ConnectorCatalog } from "../Harness/ConnectorSearch.ts"
+import type { ConnectorCatalog, ConnectorDefinition } from "../Harness/ConnectorSearch.ts"
 import { prepareMcpToolResult } from "../Harness/McpToolResult.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import {
@@ -160,6 +166,7 @@ export interface McpRegistered {
 export const mcpRegistry = (
 	servers: ReadonlyArray<McpServerEntry>,
 	agentTools: ReadonlyArray<AgentTool> = [],
+	existingNames: ReadonlyArray<ToolNames> = [],
 ) => {
 	const offered = servers.flatMap(({ binding, tools, authorization }) => {
 		if (tools.status !== "listed") {
@@ -180,12 +187,15 @@ export const mcpRegistry = (
 		}
 	}
 	const byName = new Map<string, McpRegistered>()
-	for (const names of assignToolNames([
-		...offered.map(({ prefix, tool }) => ({ prefix, name: tool.name })),
-		...agentTools.flatMap((tool) =>
-			tool.type === "custom" ? [{ prefix: "", name: tool.name, kept: true }] : [],
-		),
-	])) {
+	for (const names of assignToolNames(
+		[
+			...offered.map(({ prefix, tool }) => ({ prefix, name: tool.name })),
+			...agentTools.flatMap((tool) =>
+				tool.type === "custom" ? [{ prefix: "", name: tool.name, kept: true }] : [],
+			),
+		],
+		existingNames,
+	)) {
 		const entry = offeredAs.get(names.prefix)?.get(names.name)
 		if (entry !== undefined) {
 			byName.set(names.model, {
@@ -235,11 +245,13 @@ export interface McpResultWorkspace {
 	) => Promise<boolean>
 }
 
-export const mcpSearchExtension = (catalog: ConnectorCatalog): Extension => ({
-	name: connectorSearchExtensionName,
-	tools: [
+export const mcpSearchExtension = (
+	catalog: ConnectorCatalog,
+	describe?: (name: string, signal?: AbortSignal) => Promise<ConnectorDefinition | undefined>,
+): Extension => {
+	const tools: Array<ToolRegistration> = [
 		{
-			...connectorSearchTool,
+			...(describe === undefined ? connectorSearchTool : connectorSearchWithSchema),
 			callers: ["model"],
 			replay: "safe",
 			execute: async (args, api, context) => {
@@ -248,6 +260,9 @@ export const mcpSearchExtension = (catalog: ConnectorCatalog): Extension => ({
 					throw new Error("Provide a nonempty tool search query and valid page options.")
 				}
 				const result = searchConnectors(catalog, input)
+				if (describe !== undefined) {
+					return { output: [{ type: "text", text: result.text }], details: { loaded: [] } }
+				}
 				const agent = await api.agent(context)
 				const deferred = new Set(agent.deferred.map(({ name }) => name))
 				const loaded = result.names.filter((name) => deferred.has(name))
@@ -258,8 +273,37 @@ export const mcpSearchExtension = (catalog: ConnectorCatalog): Extension => ({
 				}
 			},
 		},
-	],
-})
+	]
+	if (describe !== undefined) {
+		tools.push({
+			...connectorDefinitionTool,
+			callers: ["model"],
+			replay: "safe",
+			execute: async (args, api, context) => {
+				const exact = decodeConnectorTool(args)
+				const definition = Option.isNone(exact)
+					? undefined
+					: await describe(exact.value.name, context.abortSignal)
+				const text = definition === undefined ? undefined : connectorDefinitionText(definition)
+				if (definition === undefined || text === undefined) {
+					return {
+						output: [{ type: "text", text: CONNECTOR_DEFINITION_UNAVAILABLE }],
+						isError: true,
+					}
+				}
+				const name = definition.name
+				const agent = await api.agent(context)
+				const loaded = agent.deferred.some((tool) => tool.name === name) ? [name] : []
+				return {
+					output: [{ type: "text", text }],
+					details: { loaded },
+					...(loaded.length === 0 ? {} : { control: { addTools: loaded } }),
+				}
+			},
+		})
+	}
+	return { name: connectorSearchExtensionName, tools }
+}
 
 export const mcpExtension = (
 	binding: McpServerBinding,
@@ -268,6 +312,7 @@ export const mcpExtension = (
 	dispatch: McpDispatch,
 	kind: McpServerKind = "MCP server",
 	workspace?: McpResultWorkspace,
+	scriptDiscoverable = true,
 ): Extension => {
 	const { host } = new URL(binding.url)
 	const registrations: Array<ToolRegistration> = []
@@ -285,6 +330,7 @@ export const mcpExtension = (
 				? {}
 				: { structuredOutputSchema: scriptOutputSchema(outputSchema, allowsText) }),
 			deferred: true,
+			...(scriptDiscoverable ? {} : { callers: ["model" as const] }),
 			outputLimits: MODEL_TEXT_LIMITS,
 			execute: async (args, api, context) => {
 				const turn = workspace?.admittedTurn()

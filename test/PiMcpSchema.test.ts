@@ -3,7 +3,8 @@ import { compile } from "@earendil-works/pi-schema"
 import { describe, expect, it } from "@effect/vitest"
 import type * as Schema from "effect/Schema"
 import { openApiAnswerOf, outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
-import { mcpExtension, mcpRegistry, mcpSearchExtension } from "../src/Pi/PiMcp.ts"
+import { mcpExtension, mcpRegistry, mcpSearchExtension, withinCatalog } from "../src/Pi/PiMcp.ts"
+import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
 
 const binding = {
@@ -76,6 +77,137 @@ it("loads the exact deferred alias and leaves an already offered result on the s
 	)
 	expect(repeated).toMatchObject({ output: result.output, details: { loaded: [] } })
 	expect(repeated).not.toHaveProperty("control")
+})
+
+it("keeps later catalogs available for model lookup when scripts reach their catalog budget", async () => {
+	const tools = Array.from({ length: 28 }, (_, i) => ({
+		name: `entry${i}`,
+		description: "A".repeat(8_000),
+		inputSchema: { type: "object" },
+	}))
+	const sources = Array.from({ length: 6 }, (_, i) => {
+		const name = i === 0 ? "source-a" : i === 5 ? "source_a" : `source${i}`
+		return {
+			binding: { ...binding, name, url: `https://source${i}.example/mcp` },
+			tools: {
+				status: "listed" as const,
+				tools: [{ name: "sync", description: "Sync.", inputSchema: { type: "object" } }, ...tools],
+			},
+		}
+	})
+	expect(withinCatalog(sources).at(-1)?.tools.status).toBe("unavailable")
+	const kv = new Map(
+		sources.map(({ binding, tools }) => [
+			`mcp-catalog:${binding.name}`,
+			JSON.stringify({ binding, turn: 1, checkedAt: 1, catalog: tools }),
+		]),
+	)
+	const session = makeSessionMcp({
+		kv: { get: (key) => kv.get(key), put: (key, value) => kv.set(key, value) },
+		admittedTurn: () => 1,
+		agentTools: () => [],
+		vaults: {
+			list: async () => {
+				throw new Error("Expected the retained catalog.")
+			},
+			call: async () => {
+				throw new Error("Discovery must not invoke the provider.")
+			},
+			api: async () => {
+				throw new Error("Discovery must not invoke the provider.")
+			},
+		},
+	})
+	session.publish(1, { servers: sources.map(({ binding }) => binding), networking: null })
+	const catalog = session.managedCatalog()
+	expect(catalog.connections).toEqual(
+		sources.map(({ binding }) => ({ name: binding.name, status: "listed" })),
+	)
+	const last = catalog.tools.find(
+		({ server, publicName }) => server === "source_a" && publicName === "entry27",
+	)
+	expect(last?.scriptDiscoverable).toBe(false)
+	await expect(last?.describe(new AbortController().signal)).resolves.toEqual({
+		name: last?.name,
+		input_schema: { type: "object" },
+	})
+	expect(session.toolOf("mcp__source-a__sync")).toMatchObject({
+		server: "source-a",
+		tool: "sync",
+	})
+	const competing = catalog.tools.find(
+		({ server, publicName }) => server === "source_a" && publicName === "sync",
+	)
+	expect(competing?.name).toMatch(/^mcp__source_a__sync_[a-z0-9]+$/u)
+})
+
+it("loads one exact schema from the original authorized catalog after reopening", async () => {
+	const name = "mcp__docs__order"
+	const inputSchema = { type: "object", properties: { id: { type: "string", minLength: 3 } } }
+	const schema = { type: "object", properties: { value: { description: "X".repeat(800) } } }
+	const invalid = { type: "object", properties: { missing: { $ref: "#/$defs/missing" } } }
+	const tooLarge = { type: "object", properties: { value: { description: "📦".repeat(5_000) } } }
+	const kv = new Map<string, string>()
+	const selected = { ...binding, vault_id: "vault_fixture", credential_id: "credential_fixture" }
+	const descriptors = [
+		{ name: "order", description: "Read an order.", inputSchema },
+		{ name: "malformed", description: "Malformed schema.", inputSchema: invalid },
+		{ name: "oversized", description: "Oversized schema.", inputSchema: tooLarge },
+		...Array.from({ length: 40 }, (_, i) => ({
+			name: `entry${i}`,
+			description: "Read an entry.",
+			inputSchema: schema,
+		})),
+	]
+	let generation = "first-generation"
+	let lists = 0
+	const open = () =>
+		makeSessionMcp({
+			kv: { get: (key) => kv.get(key), put: (key, value) => kv.set(key, value) },
+			admittedTurn: () => 1,
+			agentTools: () => [],
+			vaults: {
+				authorization: async () => generation,
+				list: async () => {
+					lists++
+					return { ok: true, tools: descriptors }
+				},
+				call: async () => {
+					throw new Error("Discovery must never invoke a provider tool.")
+				},
+				api: async () => {
+					throw new Error("Discovery must never dispatch an HTTP operation.")
+				},
+			},
+		})
+	const session = open()
+	expect(session.publish(1, { servers: [selected], networking: null })).toBe(true)
+	await session.discover(1)
+	const getTool = (name: string) => {
+		const found = open()
+			.extensions()
+			.flatMap(({ tools }) => tools ?? [])
+			.find((tool) => tool.name === name)
+		expect(found, name).toBeDefined()
+		return found!
+	}
+	const api = { agent: async () => ({ deferred: [{ name }] }) } as never
+	const document = getTool("mcp__describe_tool")
+	const description = await document.execute({ name }, api, {} as never)
+	expect(description).toMatchObject({
+		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema }) }],
+		control: { addTools: [name] },
+	})
+	const search = await getTool("tool_search").execute({ query: name }, api, {} as never)
+	expect(search).not.toHaveProperty("control")
+	for (const invalidName of ["order", "mcp__docs__malformed", "mcp__docs__oversized"]) {
+		const result = await document.execute({ name: invalidName }, api, {} as never)
+		expect(result).toMatchObject({ isError: true })
+		expect(result).not.toHaveProperty("control")
+	}
+	generation = "replacement-generation"
+	expect(await document.execute({ name }, api, {} as never)).toMatchObject({ isError: true })
+	expect(lists).toBe(1)
 })
 
 describe("An MCP server's JSON Schema", () => {
