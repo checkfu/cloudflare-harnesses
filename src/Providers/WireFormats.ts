@@ -20,6 +20,7 @@ import {
 	OPENAI_REFUSAL_ERROR,
 	isRefusalAssistantMessage,
 } from "./Refusals.ts"
+import { orderedResponsesToolContent } from "./ResponsesToolContent.ts"
 import { ownProperty } from "./Types.ts"
 import type { WireFormat } from "./Types.ts"
 
@@ -586,8 +587,13 @@ export const createOpenAIResponsesWire = (wireOptions?: WireFormatOptions): Prov
 		if (endpointError !== null) {
 			return rejectedStream(model, endpointError)
 		}
+		const onPayload = orderedResponsesToolContent(context, options?.onPayload)
 		return runOpenAIResponsesRefusalGuard(model, options, wireOptions, (overrides) =>
-			openAIResponses.stream(model, context, { ...options, ...overrides }),
+			openAIResponses.stream(model, context, {
+				...options,
+				...overrides,
+				...(onPayload === undefined ? {} : { onPayload }),
+			}),
 		)
 	},
 	streamSimple: (model, context, options) => {
@@ -598,8 +604,13 @@ export const createOpenAIResponsesWire = (wireOptions?: WireFormatOptions): Prov
 		if (endpointError !== null) {
 			return rejectedStream(model, endpointError)
 		}
+		const onPayload = orderedResponsesToolContent(context, options?.onPayload)
 		return runOpenAIResponsesRefusalGuard(model, options, wireOptions, (overrides) =>
-			openAIResponses.streamSimple(model, context, { ...options, ...overrides }),
+			openAIResponses.streamSimple(model, context, {
+				...options,
+				...overrides,
+				...(onPayload === undefined ? {} : { onPayload }),
+			}),
 		)
 	},
 })
