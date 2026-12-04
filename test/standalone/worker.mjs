@@ -4,13 +4,13 @@ import {
 	HarnessTurnRequest,
 	makeHarnessSession,
 	staticPiProviderRuntime,
-} from "@checkfu/cloudflare-harnesses"
+} from "@checkfu/harnesses"
 import {
 	CUSTOM_HARNESS_STREAM_TYPE,
 	CustomHarnessRequest,
-} from "@checkfu/cloudflare-harnesses/custom-harness"
-import { durableSessionMcp } from "@checkfu/cloudflare-harnesses/mcp"
-import { makeModelUsageRecorder } from "@checkfu/cloudflare-harnesses/usage"
+} from "@checkfu/harnesses/custom-harness"
+import { durableSessionMcp } from "@checkfu/harnesses/mcp"
+import { makeModelUsageRecorder } from "@checkfu/harnesses/usage"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { modelResponse } from "./messages.mjs"
@@ -61,7 +61,7 @@ const customStep = async (input, init) => {
 	)
 }
 
-/** @returns {import("@checkfu/cloudflare-harnesses").PiWorkspace} */
+/** @returns {import("@checkfu/harnesses").PiWorkspace} */
 const workspace = () => ({
 	declarations: async () => [],
 	enter: async () => true,
@@ -74,7 +74,7 @@ const workspace = () => ({
 
 /**
  * @param {DurableObjectState} state
- * @returns {import("@checkfu/cloudflare-harnesses").HarnessSessionOptions}
+ * @returns {import("@checkfu/harnesses").HarnessSessionOptions}
  */
 const sessionOptions = (state) => {
 	const usage = makeModelUsageRecorder({

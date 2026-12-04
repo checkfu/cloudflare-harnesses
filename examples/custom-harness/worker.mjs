@@ -2,8 +2,8 @@ import {
 	CUSTOM_HARNESS_VERSION,
 	CustomHarnessRequest,
 	CustomHarnessResponse,
-} from "@checkfu/cloudflare-harnesses/custom-harness"
-import { MAX_MESSAGE_TEXT_LENGTH } from "@checkfu/cloudflare-harnesses/session-protocol"
+} from "@checkfu/harnesses/custom-harness"
+import { MAX_MESSAGE_TEXT_LENGTH } from "@checkfu/harnesses/session-protocol"
 import * as Schema from "effect/Schema"
 
 const providerUrl = "https://api.openai.com/v1/chat/completions"
