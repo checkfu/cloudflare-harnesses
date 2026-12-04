@@ -1,9 +1,12 @@
 import type { OpenApiOperation, OpenApiParameter } from "@checkfu/sdk/Schemas"
 import { isLocalOrPrivateHost } from "../Protocol/Network.ts"
 import * as Effect from "effect/Effect"
+import * as HashSet from "effect/HashSet"
+import * as JsonPointer from "effect/JsonPointer"
 import type * as Schema from "effect/Schema"
 import {
 	CREDENTIAL_HEADERS,
+	DEFAULT_OPENAPI_LIMITS,
 	HEADER_NAME,
 	OpenApiRequestError,
 	TRANSPORT_HEADERS,
@@ -81,21 +84,21 @@ const group = (
 			)
 }
 
-const queryPairs = (spec: OpenApiParameter, value: Json): Effect.Effect<Array<string>, Failure> =>
+const queryPairs = (
+	spec: OpenApiParameter,
+	value: Json,
+): Effect.Effect<ReadonlyArray<readonly [string, string]>, Failure> =>
 	Effect.gen(function* () {
-		const key = encodeURIComponent(yield* wellFormed(spec.name, spec.name))
+		const key = yield* wellFormed(spec.name, spec.name)
 		if (spec.style === "json") {
-			return [`${key}=${encodeURIComponent(yield* wellFormed(JSON.stringify(value), spec.name))}`]
+			return [[key, encodeURIComponent(yield* wellFormed(JSON.stringify(value), spec.name))]]
 		}
 		if (isJsonObject(value)) {
 			const members = yield* Effect.forEach(Object.entries(value), ([name, member]) =>
 				Effect.zip(wellFormed(name, spec.name), scalar(member, spec.name)),
 			)
 			if (spec.style === "deepObject") {
-				return members.map(
-					([name, text]) =>
-						`${encodeURIComponent(`${spec.name}[${name}]`)}=${encodeURIComponent(text)}`,
-				)
+				return members.map(([name, text]) => [`${key}[${name}]`, encodeURIComponent(text)] as const)
 			}
 			if (spec.style !== "form") {
 				return yield* fail(
@@ -105,20 +108,153 @@ const queryPairs = (spec: OpenApiParameter, value: Json): Effect.Effect<Array<st
 				)
 			}
 			return spec.explode
-				? members.map(([name, text]) => `${encodeURIComponent(name)}=${encodeURIComponent(text)}`)
-				: [`${key}=${members.flat().map(encodeURIComponent).join(",")}`]
+				? members.map(([name, text]) => [name, encodeURIComponent(text)] as const)
+				: [[key, members.flat().map(encodeURIComponent).join(",")]]
 		}
 		if (spec.style === "deepObject") {
 			return yield* fail("unsupported_value", `"${spec.name}" takes an object.`, spec.name)
 		}
 		const values = (yield* scalars(value, spec.name)).map(encodeURIComponent)
 		if (!isJsonArray(value) || spec.explode) {
-			return values.map((text) => `${key}=${text}`)
+			return values.map((text) => [key, text] as const)
 		}
 		const separator =
 			spec.style === "spaceDelimited" ? "%20" : spec.style === "pipeDelimited" ? "%7C" : ","
-		return [`${key}=${values.join(separator)}`]
+		return [[key, values.join(separator)]]
 	})
+
+const schemaChild = (value: Json, name: string): Json =>
+	isJsonObject(value) ? own(value, name) : undefined
+
+const startsSchemaResource = (schema: Json): boolean => {
+	const id = schemaChild(schema, "$id")
+	return typeof id === "string" && id !== "" && id !== "#"
+}
+
+const resolveLocalReference = (root: Schema.JsonObject, ref: string): Json => {
+	const tokens = JsonPointer.parseUriFragment(ref)
+	if (tokens === undefined) {
+		return undefined
+	}
+
+	let schema: Json = root
+	for (const token of tokens) {
+		schema =
+			isJsonArray(schema) && /^(?:0|[1-9][0-9]*)$/u.test(token)
+				? schema[Number(token)]
+				: schemaChild(schema, token)
+		if (startsSchemaResource(schema)) {
+			return undefined
+		}
+	}
+	return schema
+}
+
+type QueryForm = "named" | "exploded"
+type QueryForms = HashSet.HashSet<QueryForm>
+type FormCache = Map<Schema.JsonObject, Map<Schema.JsonObject, Map<number, QueryForms>>>
+
+const noQueryForm = HashSet.empty<QueryForm>()
+const namedQueryValue = HashSet.make("named" as const)
+const explodedQueryObject = HashSet.make("exploded" as const)
+const unknownQueryForm = HashSet.make("named" as const, "exploded" as const)
+
+const formForType = (type: Json): QueryForms => {
+	switch (type) {
+		case "object":
+			return explodedQueryObject
+		case "array":
+		case "boolean":
+		case "integer":
+		case "number":
+		case "string":
+			return namedQueryValue
+		case "null":
+			return noQueryForm
+		default:
+			return unknownQueryForm
+	}
+}
+
+const formForValue = (value: Schema.Json): QueryForms =>
+	value === null ? noQueryForm : isJsonObject(value) ? explodedQueryObject : namedQueryValue
+
+const queryForm = (
+	schema: Json,
+	root: Schema.JsonObject,
+	forms: FormCache,
+	depth = 0,
+): QueryForms => {
+	if (!isJsonObject(schema)) {
+		return schema === false ? noQueryForm : unknownQueryForm
+	}
+	if (depth >= DEFAULT_OPENAPI_LIMITS.maxDepth) {
+		return unknownQueryForm
+	}
+
+	// A nested schema can establish a new base for its fragment references.
+	const resource = startsSchemaResource(schema) ? schema : root
+	let resourceForms = forms.get(resource)
+	if (resourceForms === undefined) {
+		resourceForms = new Map()
+		forms.set(resource, resourceForms)
+	}
+	// A reference reached with less depth remaining can establish fewer forms.
+	let depths = resourceForms.get(schema)
+	if (depths === undefined) {
+		depths = new Map()
+		resourceForms.set(schema, depths)
+	}
+	const known = depths.get(depth)
+	if (known !== undefined) {
+		return known
+	}
+
+	const nested = (value: Json) => queryForm(value, resource, forms, depth + 1)
+	const type = own(schema, "type")
+	let form = isJsonArray(type)
+		? type.reduce((current, member) => HashSet.union(current, formForType(member)), noQueryForm)
+		: formForType(type)
+	const constant = own(schema, "const")
+	if (constant !== undefined) {
+		form = HashSet.intersection(form, formForValue(constant))
+	}
+	const values = own(schema, "enum")
+	if (isJsonArray(values)) {
+		form = HashSet.intersection(
+			form,
+			values.reduce((current, value) => HashSet.union(current, formForValue(value)), noQueryForm),
+		)
+	}
+	const ref = own(schema, "$ref")
+	if (typeof ref === "string") {
+		form = HashSet.intersection(form, nested(resolveLocalReference(resource, ref)))
+	}
+	const all = own(schema, "allOf")
+	if (isJsonArray(all)) {
+		for (const branch of all) {
+			if (HashSet.isEmpty(form)) {
+				break
+			}
+			form = HashSet.intersection(form, nested(branch))
+		}
+	}
+	for (const key of ["anyOf", "oneOf"]) {
+		const alternatives = own(schema, key)
+		if (isJsonArray(alternatives)) {
+			let possible = noQueryForm
+			for (const branch of alternatives) {
+				if (HashSet.isSubset(form, possible)) {
+					break
+				}
+				possible = HashSet.union(possible, nested(branch))
+			}
+			form = HashSet.intersection(form, possible)
+		}
+	}
+	depths.set(depth, form)
+	return form
+}
 
 const isHeaderText = (text: string): boolean => {
 	for (let index = 0; index < text.length; index += 1) {
@@ -207,7 +343,8 @@ export const buildRequest = (
 		const declared = (location: OpenApiParameter["in"]) =>
 			operation.parameters.filter((spec) => spec.in === location)
 		const pathArgs = yield* group(input, "path", declared("path"))
-		const queryArgs = yield* group(input, "query", declared("query"))
+		const querySpecs = declared("query")
+		const queryArgs = yield* group(input, "query", querySpecs)
 		const headerArgs = yield* group(input, "headers", declared("header"))
 
 		if (!operation.path.startsWith("/")) {
@@ -247,7 +384,26 @@ export const buildRequest = (
 		}
 
 		const query: Array<string> = []
-		for (const spec of declared("query")) {
+		const owners = new Map<string, string>()
+		const byName = new Map(querySpecs.map((spec) => [spec.name, spec]))
+		const queryProperties = schemaChild(
+			schemaChild(schemaChild(operation.input_schema, "properties"), "query"),
+			"properties",
+		)
+		const forms: FormCache = new Map()
+		// An omitted argument can still own its declared field.
+		const ownsDeclaredName = (name: string): boolean => {
+			const spec = byName.get(name)
+			if (spec === undefined || spec.style === "deepObject") {
+				return false
+			}
+			if (spec.style !== "form" || !spec.explode) {
+				return true
+			}
+			const shape = queryForm(schemaChild(queryProperties, name), operation.input_schema, forms)
+			return HashSet.has(shape, "named") && !HashSet.has(shape, "exploded")
+		}
+		for (const spec of querySpecs) {
 			const value = own(queryArgs, spec.name)
 			if (!absent(value, spec)) {
 				const pairs = yield* queryPairs(spec, value)
@@ -258,7 +414,19 @@ export const buildRequest = (
 						spec.name,
 					)
 				}
-				query.push(...pairs)
+				for (const [name, encodedValue] of pairs) {
+					const owner =
+						owners.get(name) ?? (name !== spec.name && ownsDeclaredName(name) ? name : undefined)
+					if (owner !== undefined && owner !== spec.name) {
+						return yield* fail(
+							"invalid_arguments",
+							`The query parameter ${JSON.stringify(spec.name)} uses the field ${JSON.stringify(name)} assigned to ${JSON.stringify(owner)}.`,
+							spec.name,
+						)
+					}
+					owners.set(name, spec.name)
+					query.push(`${encodeURIComponent(name)}=${encodedValue}`)
+				}
 			} else if (spec.required) {
 				return yield* fail(
 					"missing_argument",
