@@ -22,15 +22,17 @@ import {
 } from "../OpenApi/OpenApiCall.ts"
 import type { ApiRequest } from "../OpenApi/OpenApiCall.ts"
 import { buildRequest } from "../OpenApi/OpenApiRequest.ts"
+import type { ConnectorDiscovery } from "../Harness/ConnectorSearch.ts"
 import {
 	MAX_TOOL_LIST_BYTES,
 	cacheableTools,
 	mcpExtension,
 	mcpRegistry,
+	mcpSearchExtension,
 	mcpToolDeclaration,
 	withinCatalog,
 } from "./PiMcp.ts"
-import type { McpDispatch, McpRegistry, McpResultWorkspace } from "./PiMcp.ts"
+import type { McpDispatch, McpRegistry, McpResultWorkspace, McpServerEntry } from "./PiMcp.ts"
 import type { McpCaller, McpPeer } from "./PiMcpCaller.ts"
 import {
 	MAX_MCP_RESPONSE_BYTES,
@@ -306,7 +308,13 @@ export const vaultsOver = (
 				decodeAnswer,
 				(vault, callId) =>
 					vault.apiCall(credentialId, request, callId, ...authorizationArgs(expectedAuthorization)),
-				{ type: "api", responseFailure: uncertainApiAnswer(request.method, "The API response could not be read.") },
+				{
+					type: "api",
+					responseFailure: uncertainApiAnswer(
+						request.method,
+						"The API response could not be read.",
+					),
+				},
 			),
 	}
 }
@@ -695,37 +703,65 @@ export const makeSessionMcp = (options: {
 		registry = mcpRegistry(kept, declared)
 		return kept
 	}
+	const connectionsOf = (
+		kept: ReadonlyArray<McpServerEntry>,
+	): ReadonlyArray<ConnectorDiscovery> => {
+		const available = new Set(Array.from(registry.byName.values(), ({ binding }) => binding.name))
+		return kept.map(({ binding, tools }) => ({
+			name: binding.name,
+			status:
+				tools.status === "unavailable"
+					? "unavailable"
+					: available.has(binding.name)
+						? "listed"
+						: "empty",
+		}))
+	}
+	const managedCatalog = () => {
+		const kept = refresh()
+		const httpServers = new Set(
+			kept.filter(({ kind }) => kind === "HTTP API").map(({ binding }) => binding.name),
+		)
+		const tools = Array.from(
+			registry.byName,
+			([name, { binding, tool, names, permission, authorization }]) => ({
+				name,
+				server: binding.name,
+				publicName: names.public,
+				permission,
+				...(authorization === undefined ? {} : { authorization }),
+				...mcpToolDeclaration(tool),
+				...(httpServers.has(binding.name) ? { structuredOutputOptional: true as const } : {}),
+				execute: (
+					args: Schema.JsonObject,
+					signal: AbortSignal,
+					approved?: ToolAuthorization | null,
+				) => dispatch(binding, tool, args, signal, approved),
+			}),
+		)
+		return { tools, connections: connectionsOf(kept) }
+	}
 
 	return {
-		managedTools: () => {
-			const httpServers = new Set(
-				refresh()
-					.filter(({ kind }) => kind === "HTTP API")
-					.map(({ binding }) => binding.name),
-			)
-			return Array.from(
-				registry.byName,
-				([name, { binding, tool, names, permission, authorization }]) => ({
-					name,
-					server: binding.name,
-					publicName: names.public,
-					permission,
-					...(authorization === undefined ? {} : { authorization }),
-					...mcpToolDeclaration(tool),
-					...(httpServers.has(binding.name) ? { structuredOutputOptional: true as const } : {}),
-					execute: (
-						args: Schema.JsonObject,
-						signal: AbortSignal,
-						approved?: ToolAuthorization | null,
-					) => dispatch(binding, tool, args, signal, approved),
-				}),
-			)
-		},
+		managedTools: () => managedCatalog().tools,
+		managedCatalog,
 		extensions: (workspace?: McpResultWorkspace): ReadonlyArray<Extension> => {
 			const kept = refresh()
-			return kept.map(({ binding, tools, kind }) =>
-				mcpExtension(binding, tools, registry, dispatch, kind, workspace),
-			)
+			if (kept.length === 0) {
+				return []
+			}
+			return [
+				...kept.map(({ binding, tools, kind }) =>
+					mcpExtension(binding, tools, registry, dispatch, kind, workspace),
+				),
+				mcpSearchExtension({
+					connections: connectionsOf(kept),
+					tools: Array.from(registry.byName, ([name, { tool }]) => ({
+						name,
+						description: tool.description,
+					})),
+				}),
+			]
 		},
 		toolOf: (name: string) => registry.toolOf(name),
 		publish: (turn: number, mcp: McpTurn): boolean => {

@@ -9,6 +9,7 @@ import type { McpCallOutcome } from "../Pi/PiMcpTypes.ts"
 import type { HarnessTurnRequest, McpTurn } from "./TurnContract.ts"
 import type { WorkspaceTool } from "../Workspace/Tools.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
+import type { ConnectorCatalog, ConnectorDiscovery } from "./ConnectorSearch.ts"
 import type { HarnessToolDeclaration, HarnessToolHost, HarnessToolOutcome } from "./HarnessTools.ts"
 import { prepareMcpToolResult } from "./McpToolResult.ts"
 import { toolError } from "./ToolActions.ts"
@@ -78,11 +79,20 @@ export interface ManagedConnectorSession {
 	readonly publish: (turn: number, mcp: McpTurn) => boolean
 	readonly discover: (turn: number, signal?: AbortSignal) => Promise<void>
 	readonly managedTools: () => ReadonlyArray<ManagedConnector>
+	readonly managedCatalog?: () => {
+		readonly tools: ReadonlyArray<ManagedConnector>
+		readonly connections: ReadonlyArray<ConnectorDiscovery>
+	}
 }
 
 interface Registration {
 	readonly declaration: HarnessToolDeclaration
 	readonly policy: ManagedTool
+}
+
+interface RegistrationCatalog {
+	readonly tools: ReadonlyMap<string, Registration>
+	readonly connections: ReadonlyArray<ConnectorDiscovery>
 }
 
 export const makeManagedToolHost = (options: {
@@ -102,7 +112,7 @@ export const makeManagedToolHost = (options: {
 		| undefined
 	let mcp: ManagedConnectorSession | undefined
 	let current:
-		| { readonly operation: string; readonly catalog: Promise<ReadonlyMap<string, Registration>> }
+		| { readonly operation: string; readonly catalog: Promise<RegistrationCatalog> }
 		| undefined
 
 	const build = async (request: HarnessTurnRequest, signal?: AbortSignal) => {
@@ -122,7 +132,7 @@ export const makeManagedToolHost = (options: {
 			}
 		}
 		if (request.mcp === undefined) {
-			return tools
+			return { tools, connections: [] }
 		}
 		const loaded = (mcp ??= await options.createMcp(
 			() => admitted?.request.turn ?? 0,
@@ -133,10 +143,13 @@ export const makeManagedToolHost = (options: {
 		}
 		await loaded.discover(request.turn, signal)
 		signal?.throwIfAborted()
-		for (const tool of loaded.managedTools()) {
+		const discovered = loaded.managedCatalog?.()
+		const enabledConnectors = new Set<string>()
+		for (const tool of discovered?.tools ?? loaded.managedTools()) {
 			if (names.has(tool.name) || tools.has(tool.name)) {
 				continue
 			}
+			enabledConnectors.add(tool.server)
 			tools.set(tool.name, {
 				declaration: {
 					name: tool.name,
@@ -173,7 +186,14 @@ export const makeManagedToolHost = (options: {
 				},
 			})
 		}
-		return tools
+		const connections =
+			discovered === undefined
+				? Array.from(enabledConnectors, (name) => ({ name, status: "listed" as const }))
+				: discovered.connections.map(({ name, status }) => ({
+						name,
+						status: status === "listed" && !enabledConnectors.has(name) ? "empty" : status,
+					}))
+		return { tools, connections }
 	}
 
 	const catalog = (request: HarnessTurnRequest, signal?: AbortSignal) => {
@@ -193,24 +213,35 @@ export const makeManagedToolHost = (options: {
 
 	const list: HarnessToolHost["list"] = async (request, signal) => [
 		...options.workspace,
-		...Array.from((await catalog(request, signal)).values(), ({ declaration }) => declaration),
+		...Array.from(
+			(await catalog(request, signal)).tools.values(),
+			({ declaration }) => declaration,
+		),
 	]
 	const listAutomaticallyAllowed: HarnessToolHost["list"] = async (request, signal) => [
 		...options.workspace,
-		...Array.from((await catalog(request, signal)).values())
+		...Array.from((await catalog(request, signal)).tools.values())
 			.filter(({ policy }) => policy.awaits === null)
 			.map(({ declaration }) => declaration),
 	]
-	const listConnectors: HarnessToolHost["list"] = async (request, signal) =>
-		Array.from((await catalog(request, signal)).values())
-			.filter(({ policy }) => policy.server !== "")
-			.map(({ declaration }) => declaration)
+	const connectorCatalog = async (
+		request: HarnessTurnRequest,
+		signal?: AbortSignal,
+	): Promise<ConnectorCatalog> => {
+		const { tools, connections } = await catalog(request, signal)
+		return {
+			tools: Array.from(tools.values()).flatMap(({ declaration, policy }) =>
+				policy.server === "" ? [] : [declaration],
+			),
+			connections,
+		}
+	}
 	const call: HarnessToolHost["call"] = async (request, call, signal, visibility) => {
 		signal.throwIfAborted()
 		if (names.has(call.name)) {
 			return options.executeWorkspace(request, call, signal, visibility)
 		}
-		const target = (await catalog(request, signal)).get(call.name)
+		const target = (await catalog(request, signal)).tools.get(call.name)
 		if (
 			target === undefined ||
 			!compile(target.declaration.parameters, { formats }).check(call.arguments)
@@ -222,5 +253,5 @@ export const makeManagedToolHost = (options: {
 		}
 		return options.actions.invoke(request, call, target.policy, signal, visibility)
 	}
-	return { call, list, listAutomaticallyAllowed, listConnectors }
+	return { call, list, listAutomaticallyAllowed, connectorCatalog }
 }
