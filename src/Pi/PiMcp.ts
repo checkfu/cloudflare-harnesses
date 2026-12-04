@@ -7,7 +7,12 @@ import type { Extension, ToolRegistration } from "@earendil-works/pi-durable"
 import * as Schema from "effect/Schema"
 import { prepareMcpToolResult } from "../Harness/McpToolResult.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
-import { MAX_TOOL_LIST_BYTES, McpToolDescriptors } from "./PiMcpTypes.ts"
+import {
+	MAX_TOOL_LIST_BYTES,
+	MCP_UNCONFIRMED_KEY,
+	McpToolDescriptors,
+	mcpFailureText,
+} from "./PiMcpTypes.ts"
 import type { McpCallOutcome, McpListOutcome, McpToolDescriptor } from "./PiMcpTypes.ts"
 import { ACTION_MEMO, actionAuthorization, mcpPermission } from "./PiActions.ts"
 import type { Permission } from "./PiActions.ts"
@@ -263,7 +268,11 @@ export const mcpExtension = (
 					...(approved === undefined ? [] : [approved]),
 				)
 				if (!outcome.ok) {
-					return { output: [{ type: "text" as const, text: outcome.message }], isError: true }
+					return {
+						output: [{ type: "text" as const, text: mcpFailureText(outcome) }],
+						isError: true,
+						...(outcome.unconfirmed === true ? { details: { [MCP_UNCONFIRMED_KEY]: true } } : {}),
+					}
 				}
 				const structured = isJsonValue(outcome.structuredContent)
 					? outcome.structuredContent

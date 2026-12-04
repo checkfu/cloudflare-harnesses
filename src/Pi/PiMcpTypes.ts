@@ -25,8 +25,19 @@ export const McpFailure = Schema.Struct({
 	tooLarge: Schema.optionalKey(Schema.Boolean),
 	interrupted: Schema.optionalKey(Schema.Boolean),
 	busy: Schema.optionalKey(Schema.Boolean),
+	unconfirmed: Schema.optionalKey(Schema.Literal(true)),
 })
 export type McpFailure = typeof McpFailure.Type
+
+export const unconfirmedMcp = (failure: McpFailure) => ({ ...failure, unconfirmed: true as const })
+
+export const MCP_UNCONFIRMED_KEY = "checkfu.mcp-outcome-unconfirmed"
+
+const MCP_CHECK_OUTCOME =
+	"The tool may have changed provider state. Check the provider before retrying."
+
+export const mcpFailureText = (failure: McpFailure): string =>
+	failure.unconfirmed === true ? `${MCP_CHECK_OUTCOME} ${failure.message}` : failure.message
 
 export const McpListOutcome = Schema.Union([
 	Schema.Struct({ ok: Schema.Literal(true), tools: Schema.optionalKey(McpToolDescriptors) }),
@@ -49,7 +60,7 @@ export const McpCallOutcome = Schema.Union([
 export type McpCallOutcome = typeof McpCallOutcome.Type
 
 export const MCP_CREDENTIAL_ENDED =
-	"The credential for this MCP server is no longer available: it or its vault was archived or deleted."
+	"The credential for this MCP server is no longer available because it or its Vault was archived or deleted. Select an active credential to try again."
 
 export const MCP_CREDENTIAL_EMPTY =
 	"The credential for this MCP server holds no secret. Send its token again with an update to the credential."
@@ -66,12 +77,12 @@ export const withMcpDeadline = <A>(
 	request: (signal: AbortSignal) => Promise<A>,
 	signal: AbortSignal | undefined,
 	ms = MCP_LIST_TIMEOUT_MS,
-	timedOut = mcpTimedOut(ms),
+	timedOut = () => mcpTimedOut(ms),
 ): Promise<A | McpFailure> =>
 	Effect.runPromise(
 		Effect.promise((deadline) =>
 			request(signal === undefined ? deadline : AbortSignal.any([signal, deadline])),
-		).pipe(Effect.timeoutOption(ms), Effect.map(Option.getOrElse(() => timedOut))),
+		).pipe(Effect.timeoutOption(ms), Effect.map(Option.getOrElse(timedOut))),
 	)
 
 export const MAX_MCP_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -82,6 +93,7 @@ export interface McpCallScope {
 	readonly signal?: AbortSignal | undefined
 	readonly budget: { bytes: number; readonly limit: number; exceeded: boolean }
 	readonly sent: Set<string>
+	readonly dispatch: { attempted: boolean }
 }
 
 export const mcpCallScope = (turn: number, limit: number, signal?: AbortSignal): McpCallScope => ({
@@ -89,6 +101,7 @@ export const mcpCallScope = (turn: number, limit: number, signal?: AbortSignal):
 	signal,
 	budget: { bytes: 0, limit, exceeded: false },
 	sent: new Set(),
+	dispatch: { attempted: false },
 })
 
 export const McpCall = Context.Reference<McpCallScope>("checkfu/McpCall", {

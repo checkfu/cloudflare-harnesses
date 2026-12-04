@@ -32,6 +32,7 @@ import * as Deferred from "effect/Deferred"
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
+import * as Predicate from "effect/Predicate"
 import { checkCatalogProviderCredentials } from "./PiCatalog.ts"
 import { PI_HARNESS_SETTINGS } from "./PiContextBudget.ts"
 import { deliverAnswer, parkedActions, waitedOnAnAnswer } from "./PiActions.ts"
@@ -42,6 +43,7 @@ import {
 	mapUnansweredToError,
 } from "./PiRefusals.ts"
 import { ActiveUsage, OperationTurn, SessionSystemContext } from "./PiDocRegistry.ts"
+import { MCP_UNCONFIRMED_KEY } from "./PiMcpTypes.ts"
 import { rejectionIn } from "./PiRejection.ts"
 import {
 	beginTurnUsage,
@@ -233,6 +235,10 @@ export const readTurnToolEvents = async (
 					is_error: message.isError,
 					...(cutBeforeStored(entry) || message.content.some((block) => block.type !== "text")
 						? { truncated: true as const }
+						: {}),
+					...(Predicate.hasProperty(message.details, MCP_UNCONFIRMED_KEY) &&
+					message.details[MCP_UNCONFIRMED_KEY] === true
+						? { unconfirmed: true as const }
 						: {}),
 					...(rejected === undefined ? {} : { rejected }),
 					...(waitedOnAnAnswer(message.details) ? { use_published: true as const } : {}),

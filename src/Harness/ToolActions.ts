@@ -18,7 +18,7 @@ import type { HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import { SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
 import { workspaceOutputLimits } from "../Workspace/Tools.ts"
 import type { WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
-import { McpContent } from "../Pi/PiMcpTypes.ts"
+import { McpContent, mcpFailureText } from "../Pi/PiMcpTypes.ts"
 import {
 	boundedToolImages,
 	interleaveToolImages,
@@ -32,7 +32,10 @@ type ActionStorage = Pick<Storage, "sync" | "transactionSync"> & {
 	readonly kv: Pick<Storage["kv"], "get" | "put">
 }
 
-export type ManagedToolResult = HarnessToolResult & { readonly truncated?: true }
+export type ManagedToolResult = HarnessToolResult & {
+	readonly truncated?: true
+	readonly unconfirmed?: true
+}
 type CommitToolResult = () => ManagedToolResult
 
 export interface ManagedTool {
@@ -73,6 +76,7 @@ const CapturedResult = Schema.Struct({
 		content: Schema.mutable(Schema.Array(McpContent)),
 		isError: Schema.Boolean,
 		structuredOutput: Schema.optionalKey(Schema.Json),
+		unconfirmed: Schema.optionalKey(Schema.Literal(true)),
 	}),
 	truncated: Schema.optionalKey(Schema.Literal(true)),
 })
@@ -98,7 +102,15 @@ const toolResult = (result: HarnessToolResult, truncated?: true): HarnessToolOut
 	...(truncated === undefined ? {} : { truncated }),
 })
 
-const unknownResult = () => toolError("The tool was already attempted. Its result is unavailable.")
+const unknownResult = (remote = false): ManagedToolResult => {
+	const message = "The tool was already attempted. Its result is unavailable."
+	return remote
+		? {
+				...toolError(mcpFailureText({ ok: false, message, unconfirmed: true })),
+				unconfirmed: true,
+			}
+		: toolError(message)
+}
 
 const actionKey = (id: string) => `harness-action:${id}`
 const reservationKey = (operation: string, providerCallId: string, visibility?: "private") =>
@@ -166,6 +178,7 @@ export const makeHarnessToolActions = (
 						? [{ type: "text", text: bounded }]
 						: interleaveToolImages(output.content, retained, bounded.length),
 				isError: output.isError,
+				...(output.unconfirmed === true ? { unconfirmed: true as const } : {}),
 				...(fitsStructuredOutput ? { structuredOutput } : {}),
 			},
 			...(!alreadyTruncated &&
@@ -357,7 +370,9 @@ export const makeHarnessToolActions = (
 			const running = executing.get(id)
 			if (running !== undefined || row.tool.resumable !== true) {
 				const { result, truncated } =
-					running === undefined ? finish(id, row, unknownResult()) : await running
+					running === undefined
+						? finish(id, row, unknownResult(isMcpTool(row.tool)))
+						: await running
 				return toolResult(result, truncated)
 			}
 		}
@@ -413,7 +428,9 @@ export const makeHarnessToolActions = (
 				taskId,
 				...(authorization === undefined ? [] : [authorization]),
 			).catch(() =>
-				row.tool.workspace ? unknownResult() : toolError("The tool could not complete."),
+				row.tool.workspace || isMcpTool(row.tool)
+					? unknownResult(isMcpTool(row.tool))
+					: toolError("The tool could not complete."),
 			)
 			if (typeof output === "function") {
 				// A script's saved values and its completed action must survive or roll back together.
@@ -482,6 +499,7 @@ export const makeHarnessToolActions = (
 				task_id: taskId,
 				content: row.result.content.flatMap((part) => (part.type === "text" ? [part] : [])),
 				is_error: row.result.isError,
+				...(row.result.unconfirmed === true ? { unconfirmed: true as const } : {}),
 				...(row.truncated ? { truncated: true } : {}),
 				...(row.answer?.type === "confirmation" && !row.answer.allow
 					? { rejected: "blocked" as const }

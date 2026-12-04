@@ -71,3 +71,41 @@ it("refuses a known tool name after credential archive until its original catalo
 	expect(session.extensions().at(0)?.namespace?.description).toContain(MCP_CREDENTIAL_ENDED)
 	expect(upstream).toEqual(["list", "call"])
 })
+
+it("distinguishes a lost Vault receipt from refusal before dispatch", async () => {
+	let access: "held" | "ended" = "ended"
+	let dispatched = 0
+	const outcome = vaultsOver(
+		() => ({
+			mcpList: async () => ({ ok: true }),
+			mcpCall: async () => {
+				dispatched++
+				throw new Error("private transport detail")
+			},
+			mcpCancel: async () => undefined,
+			apiCall: async () => ({ ok: false, message: "Unexpected API call" }),
+		}),
+		"session",
+		async () => access,
+	)
+	const url = "https://docs.example/mcp"
+	const tool = { name: "echo", description: "Echo text.", inputSchema: { type: "object" } }
+	await expect(outcome.call("vlt_1", "cred_1", url, tool, {}, undefined)).resolves.toEqual({
+		ok: false,
+		message: MCP_CREDENTIAL_ENDED,
+	})
+	await expect(outcome.list("vlt_1", "cred_1", url, 1000, undefined)).resolves.toEqual({
+		ok: false,
+		message: MCP_CREDENTIAL_ENDED,
+		credentialEnded: true,
+	})
+	expect(dispatched).toBe(0)
+
+	access = "held"
+	await expect(outcome.call("vlt_1", "cred_1", url, tool, {}, undefined)).resolves.toEqual({
+		ok: false,
+		message: "The MCP server's answer could not be returned.",
+		unconfirmed: true,
+	})
+	expect(dispatched).toBe(1)
+})

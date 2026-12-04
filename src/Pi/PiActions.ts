@@ -24,6 +24,7 @@ import { bool, obj, str } from "@earendil-works/pi-schema"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
+import { MCP_UNCONFIRMED_KEY, mcpFailureText } from "./PiMcpTypes.ts"
 import { blockAtGate } from "./PiRejection.ts"
 
 export const ToolConfirmationSignal = defineSignal({
@@ -211,8 +212,13 @@ export const actionsExtension = (
 								context,
 							)
 				},
-				afterTool: async (_call, result, api, context) => {
-					if ((await api.memo(ACTION_MEMO, context)) === undefined) {
+				afterTool: async (call, result, api, context) => {
+					const waited = (await api.memo(ACTION_MEMO, context)) !== undefined
+					// Pi reports an interrupted execution intent on recovery and never reruns it.
+					const interrupted =
+						toolOf(call.name) !== undefined &&
+						result.diagnostics?.some(({ code }) => code === "interrupted") === true
+					if (!waited && !interrupted) {
 						return undefined
 					}
 					const details =
@@ -221,7 +227,29 @@ export const actionsExtension = (
 						!Array.isArray(result.details)
 							? result.details
 							: {}
-					return { ...result, details: { ...details, checkfu_action: true } }
+					return {
+						...result,
+						details: {
+							...details,
+							...(waited ? { checkfu_action: true } : {}),
+							...(interrupted ? { [MCP_UNCONFIRMED_KEY]: true } : {}),
+						},
+						...(interrupted
+							? {
+									output: [
+										{
+											type: "text" as const,
+											text: mcpFailureText({
+												ok: false,
+												unconfirmed: true,
+												message: "Execution was interrupted before a tool result was recorded.",
+											}),
+										},
+										...(result.output ?? []),
+									],
+								}
+							: {}),
+					}
 				},
 			}),
 		],

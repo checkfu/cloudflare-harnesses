@@ -42,6 +42,8 @@ import {
 	McpToolDescriptors,
 	NO_CREDENTIAL,
 	mcpCallScope,
+	mcpTimedOut,
+	unconfirmedMcp,
 	withMcpDeadline,
 } from "./PiMcpTypes.ts"
 import type { McpFailure, McpToolDescriptor } from "./PiMcpTypes.ts"
@@ -180,48 +182,67 @@ export const vaultsOver = (
 	const asked = async <A>(
 		vaultId: string,
 		credentialId: string,
-		signal: AbortSignal | undefined,
+		callerSignal: AbortSignal | undefined,
 		decode: (answer: Schema.Json) => Option.Option<A>,
 		ask: (vault: VaultMcpRemote, callId: string) => Promise<Schema.Json>,
-		options?: { responseFailure?: McpFailure; markEndedCredential?: true },
+		options:
+			| { readonly type: "list" | "call" }
+			| { readonly type: "api"; readonly responseFailure: McpFailure },
 	): Promise<A | McpFailure> => {
-		const { promise: gaveUp, resolve } = Promise.withResolvers<McpFailure>()
+		const mcpToolCall = options.type === "call"
+		const responseFailure = options.type === "api" ? options.responseFailure : undefined
 		let cancel: (() => void) | undefined
-		const giveUp = () => {
-			cancel?.()
-			resolve(INTERRUPTED)
-		}
-		const perform = async (): Promise<A | McpFailure> => {
-			const access = await authorize(vaultId, credentialId, signal)
+		// A lost Vault receipt cannot rule out dispatch once the relay was called.
+		const afterRelay = (failure: McpFailure): McpFailure =>
+			mcpToolCall && cancel !== undefined ? unconfirmedMcp(failure) : failure
+		const request = async (signal: AbortSignal | undefined): Promise<A | McpFailure> => {
+			const { promise: gaveUp, resolve } = Promise.withResolvers<McpFailure>()
+			const giveUp = () => {
+				cancel?.()
+				resolve(afterRelay(INTERRUPTED))
+			}
+			const perform = async (): Promise<A | McpFailure> => {
+				const access = await authorize(vaultId, credentialId, signal)
+				if (signal?.aborted === true) {
+					return INTERRUPTED
+				}
+				if (access !== "held") {
+					return {
+						ok: false,
+						message: access === "empty" ? MCP_CREDENTIAL_EMPTY : MCP_CREDENTIAL_ENDED,
+						...(options.type === "list" && access === "ended" ? { credentialEnded: true } : {}),
+					}
+				}
+				const vault = remote(vaultId)
+				const callId = crypto.randomUUID()
+				cancel = () => {
+					vault.mcpCancel(callId).catch(() => undefined)
+				}
+				return Option.getOrElse(
+					decode(await ask(vault, callId)),
+					() => responseFailure ?? afterRelay(unreadable()),
+				)
+			}
 			if (signal?.aborted === true) {
 				return INTERRUPTED
 			}
-			if (access !== "held") {
-				return {
-					ok: false,
-					message: access === "empty" ? MCP_CREDENTIAL_EMPTY : MCP_CREDENTIAL_ENDED,
-					...(access === "ended" && options?.markEndedCredential ? { credentialEnded: true } : {}),
-				}
+			signal?.addEventListener("abort", giveUp, { once: true })
+			try {
+				return await Promise.race([
+					perform().catch(
+						() => responseFailure ?? afterRelay(mcpToolCall ? unreadable() : unreached()),
+					),
+					gaveUp,
+				])
+			} finally {
+				signal?.removeEventListener("abort", giveUp)
 			}
-			const vault = remote(vaultId)
-			const callId = crypto.randomUUID()
-			cancel = () => {
-				vault.mcpCancel(callId).catch(() => undefined)
-			}
-			return Option.getOrElse(
-				decode(await ask(vault, callId)),
-				() => options?.responseFailure ?? unreadable(),
-			)
 		}
-		if (signal?.aborted === true) {
-			return INTERRUPTED
-		}
-		signal?.addEventListener("abort", giveUp, { once: true })
-		try {
-			return await Promise.race([perform().catch(() => options?.responseFailure ?? unreached()), gaveUp])
-		} finally {
-			signal?.removeEventListener("abort", giveUp)
-		}
+		return mcpToolCall
+			? withMcpDeadline(request, callerSignal, MCP_CALL_TIMEOUT_MS, () =>
+					afterRelay(mcpTimedOut(MCP_CALL_TIMEOUT_MS)),
+				)
+			: request(callerSignal)
 	}
 	return {
 		authorization: async (vaultId, credentialId, signal) => {
@@ -257,19 +278,25 @@ export const vaultsOver = (
 						callId,
 						...authorizationArgs(expectedAuthorization),
 					),
-				{ markEndedCredential: true },
+				{ type: "list" },
 			),
 		call: (vaultId, credentialId, url, tool, args, signal, expectedAuthorization) =>
-			asked(vaultId, credentialId, signal, decodeCall, (vault, callId) =>
-				vault.mcpCall(
-					credentialId,
-					sessionKey,
-					url,
-					tool,
-					args,
-					callId,
-					...authorizationArgs(expectedAuthorization),
-				),
+			asked(
+				vaultId,
+				credentialId,
+				signal,
+				decodeCall,
+				(vault, callId) =>
+					vault.mcpCall(
+						credentialId,
+						sessionKey,
+						url,
+						tool,
+						args,
+						callId,
+						...authorizationArgs(expectedAuthorization),
+					),
+				{ type: "call" },
 			),
 		api: (vaultId, credentialId, request, signal, expectedAuthorization) =>
 			asked(
@@ -279,7 +306,7 @@ export const vaultsOver = (
 				decodeAnswer,
 				(vault, callId) =>
 					vault.apiCall(credentialId, request, callId, ...authorizationArgs(expectedAuthorization)),
-				{ responseFailure: uncertainApiAnswer(request.method, "The API response could not be read.") },
+				{ type: "api", responseFailure: uncertainApiAnswer(request.method, "The API response could not be read.") },
 			),
 	}
 }
@@ -321,7 +348,7 @@ export const makeSessionMcp = (options: {
 		}
 		const { host } = new URL(binding.url)
 		if (!mcpHostAllowed(selected.networking, host)) {
-			return `The environment's network rules do not allow MCP server "${binding.name}" (${host}).`
+			return `The environment's network rules do not allow MCP server "${binding.name}" (${host}). Check the Environment's allowed hosts before trying again.`
 		}
 		return signal?.aborted === true
 			? "The turn was interrupted before this request was sent."
@@ -604,7 +631,7 @@ export const makeSessionMcp = (options: {
 						(deadline) => fetchAnswer(send, request, deadline),
 						signal,
 						API_CALL_TIMEOUT_MS,
-						timedOut,
+						() => timedOut,
 					)
 				: vault_id === null
 					? { ok: false as const, message: MCP_CREDENTIAL_ENDED }
@@ -619,7 +646,7 @@ export const makeSessionMcp = (options: {
 								),
 							signal,
 							API_CALL_TIMEOUT_MS,
-							timedOut,
+							() => timedOut,
 						)
 		return answer.ok ? outcomeOf(operation, answer) : answer
 	}
@@ -651,19 +678,14 @@ export const makeSessionMcp = (options: {
 		const { vault_id, credential_id, url } = binding
 		return vault_id === null
 			? { ok: false, message: MCP_CREDENTIAL_ENDED }
-			: withMcpDeadline(
-					(deadline) =>
-						options.vaults.call(
-							vault_id,
-							credential_id,
-							url,
-							tool,
-							args,
-							deadline,
-							...authorizationArgs(generation),
-						),
+			: options.vaults.call(
+					vault_id,
+					credential_id,
+					url,
+					tool,
+					args,
 					signal,
-					MCP_CALL_TIMEOUT_MS,
+					...authorizationArgs(generation),
 				)
 	}
 

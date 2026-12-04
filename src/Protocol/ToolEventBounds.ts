@@ -49,6 +49,7 @@ export interface TranscriptToolResult {
 	readonly is_error: boolean
 	readonly truncated?: true
 	readonly rejected?: ToolRejection
+	readonly unconfirmed?: true
 	readonly use_published?: true
 }
 
@@ -165,6 +166,7 @@ export const boundToolEvents = (
 				content,
 				is_error: result.is_error,
 				...(truncated ? { truncated: true as const } : {}),
+				...(result.unconfirmed === true ? { unconfirmed: true as const } : {}),
 				...(result.rejected === undefined ? {} : { rejected: result.rejected }),
 				...(mcp === undefined ? {} : { mcp: true as const }),
 			}
