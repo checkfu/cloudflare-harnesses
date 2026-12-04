@@ -43,6 +43,7 @@ export interface NativeModelScope {
 	readonly record: ModelUsageRecorder
 	readonly checkpoint: (receipt: SettleUsageInput) => Promise<void>
 	readonly observed: (usage: Pick<SettleUsageInput, "input_tokens" | "output_tokens">) => void
+	readonly rejectedCredential?: () => void
 	readonly startResponse?: () => (ending: MeteredReplyEnding) => void
 	readonly startPreview?: () =>
 		| (RuntimeResponsePreview & { readonly complete: () => void })
@@ -343,18 +344,34 @@ interface NativeDispatch {
 	) => ReadableStream<Uint8Array>
 }
 
+const rejectedCredentialResponse = () =>
+	Response.json(
+		{
+			type: "error",
+			error: {
+				type: "authentication_error",
+				message: "The model provider rejected the credential.",
+			},
+		},
+		{ status: 401, headers: { "x-should-retry": "false" } },
+	)
+
 export const makeNativeDispatch = (
 	provider: string,
 	scope: Omit<NativeModelScope, "history" | "names" | "startPreview">,
 ) => {
 	let meteringFailure: "budget" | "accounting" | undefined
 	let inFlight = false
+	let credentialRejected = false
 	return async ({ signal, fetchUpstream, stream }: NativeDispatch): Promise<Response> => {
 		if (!scope.active()) {
 			return new Response(null, { status: 403 })
 		}
 		if (meteringFailure === "budget") {
 			return modelSpendRefusalResponse()
+		}
+		if (credentialRejected) {
+			return rejectedCredentialResponse()
 		}
 		if (inFlight || meteringFailure !== undefined) {
 			return new Response(null, { status: 409 })
@@ -439,6 +456,10 @@ export const makeNativeDispatch = (
 			// A crash after this checkpoint leaves the provider's result unknown.
 			dispatched = true
 			const upstream = await fetchUpstream()
+			if (upstream.status === 401) {
+				credentialRejected = true
+				scope.rejectedCredential?.()
+			}
 			if (
 				!upstream.ok ||
 				upstream.body === null ||
@@ -447,7 +468,9 @@ export const makeNativeDispatch = (
 			) {
 				void upstream.body?.cancel().catch(() => undefined)
 				await settle()
-				return new Response(null, { status: 502 })
+				return credentialRejected
+					? rejectedCredentialResponse()
+					: new Response(null, { status: 502 })
 			}
 			return new Response(stream(upstream.body, settle), {
 				headers: { "content-type": "text/event-stream" },

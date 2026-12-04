@@ -148,6 +148,12 @@ export const openNativeHarness = (options: {
 					const step: NativeStepRequest = { ...common, ...engine, relayToken: lease.token }
 					const response = await options.send(step, signal).catch(() => undefined)
 					signal.throwIfAborted()
+					if (lease.credentialRejected()) {
+						return failedHarnessTurn(
+							"model_credential_rejected",
+							"The model provider rejected the credential. Choose an active credential on the Agent and start a new Session, or update the deployment’s provider key.",
+						)
+					}
 					const ending = lease.ending()
 					if (ending?.type === "refusal") {
 						return {

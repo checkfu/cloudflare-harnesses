@@ -201,6 +201,7 @@ export const makeNativeRelay = (options: {
 			let completed: RuntimeResponsePreview | undefined
 			let response: symbol | undefined
 			let ending: MeteredReplyEnding | undefined
+			let credentialRejected = false
 			const scope: NativeModelScope = {
 				session,
 				turn: lease.step.turn,
@@ -217,6 +218,9 @@ export const makeNativeRelay = (options: {
 					settle: receipts.settle,
 				},
 				observed: lease.observed,
+				rejectedCredential: () => {
+					credentialRejected = true
+				},
 				startResponse: () => {
 					const started = Symbol()
 					response = started
@@ -255,6 +259,7 @@ export const makeNativeRelay = (options: {
 			return {
 				token: current.token,
 				ending: () => ending,
+				credentialRejected: () => credentialRejected,
 				previewOrigin: (text: string) =>
 					completed?.matches(text) === true ? completed.startedAt : undefined,
 				close: () => {
