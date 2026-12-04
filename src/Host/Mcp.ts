@@ -6,6 +6,7 @@ export {
 	MCP_LIST_TIMEOUT_MS,
 	McpListOutcome,
 	mcpCallScope,
+	unconfirmedMcp,
 } from "../Pi/PiMcpTypes.ts"
 export type {
 	McpCallOutcome,

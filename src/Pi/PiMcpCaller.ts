@@ -21,7 +21,13 @@ import {
 	listMcpTools,
 	mcpClientEnded,
 } from "./PiMcpClient.ts"
-import { MCP_CALL_TIMEOUT_MS, McpCall, mcpTimedOut, withMcpDeadline } from "./PiMcpTypes.ts"
+import {
+	MCP_CALL_TIMEOUT_MS,
+	McpCall,
+	mcpTimedOut,
+	unconfirmedMcp,
+	withMcpDeadline,
+} from "./PiMcpTypes.ts"
 import type {
 	McpCallOutcome,
 	McpCallScope,
@@ -46,6 +52,27 @@ const BUSY: McpFailure = {
 	ok: false,
 	message: "Too many MCP connections are open. Try again shortly.",
 	busy: true,
+}
+
+const failedRequest = (error: McpClientError, attempted: boolean): McpFailure => {
+	const reason = error.reason
+	const result = { ok: false as const, tooLarge: reason._tag === "LimitError" }
+	// A matching RPC error or an explicit authorization refusal is a received answer.
+	if (
+		!attempted ||
+		reason._tag === "ToolError" ||
+		(reason._tag === "ProtocolError" && reason.code !== undefined) ||
+		(reason._tag === "HttpError" && (reason.status === 401 || reason.status === 403))
+	) {
+		return { ...result, message: describeMcpFailure(error) }
+	}
+	return unconfirmedMcp({
+		...result,
+		message:
+			reason._tag === "HttpError"
+				? `The MCP server returned HTTP ${reason.status} without a tool result.`
+				: "The MCP server did not return a usable tool result.",
+	})
 }
 
 class ClientKey implements Equal.Equal {
@@ -78,6 +105,7 @@ export const makeMcpCaller = (options: {
 	readonly capacity: number
 	readonly idleMs?: number
 	readonly listTimeoutMs?: number
+	readonly callTimeoutMs?: number
 	readonly fetch?: typeof fetch
 }) => {
 	let lookups = 0
@@ -166,6 +194,8 @@ export const makeMcpCaller = (options: {
 		use: (client: McpClient.McpClient) => Effect.Effect<A, McpClientError>,
 	): Promise<A | McpFailure> => {
 		const name = new ClientKey(key, peer)
+		const afterDispatch = (failure: McpFailure) =>
+			scope.dispatch.attempted ? unconfirmedMcp(failure) : failure
 		const exit = await runtime.runPromiseExit(
 			Effect.gen(function* () {
 				const clients = yield* McpClients
@@ -185,18 +215,16 @@ export const makeMcpCaller = (options: {
 						? request
 						: request.pipe(
 								Effect.timeoutOption(timeoutMs),
-								Effect.map(Option.getOrElse((): A | McpFailure => mcpTimedOut(timeoutMs))),
+								Effect.map(
+									Option.getOrElse((): A | McpFailure => afterDispatch(mcpTimedOut(timeoutMs))),
+								),
 							)
 				return yield* bounded.pipe(
 					Effect.catch((error) =>
 						Effect.succeed<A | McpFailure>(
 							Cause.isExceededCapacityError(error)
 								? BUSY
-								: {
-										ok: false,
-										message: describeMcpFailure(error),
-										tooLarge: error.reason._tag === "LimitError",
-									},
+								: failedRequest(error, scope.dispatch.attempted),
 						),
 					),
 				)
@@ -204,18 +232,22 @@ export const makeMcpCaller = (options: {
 			scope.signal === undefined ? undefined : { signal: scope.signal },
 		)
 		if (scope.budget.exceeded) {
-			return {
+			return afterDispatch({
 				ok: false,
 				message: `The MCP server sent more than the ${scope.budget.limit} bytes this call may read.`,
 				tooLarge: true,
-			}
+			})
 		}
 		if (Exit.isSuccess(exit)) {
 			return exit.value
 		}
-		return Cause.hasInterruptsOnly(exit.cause)
-			? INTERRUPTED
-			: { ok: false, message: `The MCP server request failed: ${Cause.pretty(exit.cause)}` }
+		if (Cause.hasInterruptsOnly(exit.cause)) {
+			return afterDispatch(INTERRUPTED)
+		}
+		return afterDispatch({
+			ok: false,
+			message: "The MCP server request could not be completed.",
+		})
 	}
 
 	return {
@@ -238,7 +270,9 @@ export const makeMcpCaller = (options: {
 			tool: McpToolDescriptor,
 			args: Schema.JsonObject,
 		): Promise<McpCallOutcome> =>
-			run(key, peer, scope, MCP_CALL_TIMEOUT_MS, (client) => callMcpTool(client, tool, args)),
+			run(key, peer, scope, options.callTimeoutMs ?? MCP_CALL_TIMEOUT_MS, (client) =>
+				callMcpTool(client, tool, args),
+			),
 		drop: (matches: (key: string) => boolean): Promise<void> =>
 			runtime.runPromise(
 				Effect.gen(function* () {

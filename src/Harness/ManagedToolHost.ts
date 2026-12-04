@@ -4,6 +4,7 @@ import { compile } from "@earendil-works/pi-schema"
 import { formats } from "@earendil-works/pi-schema/formats"
 import type * as Schema from "effect/Schema"
 import type { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
+import { mcpFailureText } from "../Pi/PiMcpTypes.ts"
 import type { McpCallOutcome } from "../Pi/PiMcpTypes.ts"
 import type { HarnessTurnRequest, McpTurn } from "./TurnContract.ts"
 import type { WorkspaceTool } from "../Workspace/Tools.ts"
@@ -37,7 +38,10 @@ const resultOf = async (
 	outputSchema: Schema.JsonObject | undefined,
 ): Promise<ManagedToolResult> => {
 	if (!outcome.ok) {
-		return toolError(outcome.message)
+		return {
+			...toolError(mcpFailureText(outcome)),
+			...(outcome.unconfirmed === true ? { unconfirmed: true as const } : {}),
+		}
 	}
 	const result = await prepareMcpToolResult(
 		outcome,

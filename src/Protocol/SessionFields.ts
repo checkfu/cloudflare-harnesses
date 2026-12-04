@@ -64,6 +64,7 @@ export const ToolResult = Schema.Struct({
 	truncated: Schema.optionalKey(Schema.Literal(true)),
 	rejected: Schema.optionalKey(ToolRejection),
 	mcp: Schema.optionalKey(Schema.Literal(true)),
+	unconfirmed: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ToolResult = typeof ToolResult.Type
 

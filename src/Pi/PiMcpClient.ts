@@ -81,6 +81,8 @@ const leaving = (target: string, exit: McpExit, fetchFn: typeof fetch): HttpClie
 				request.method === "POST" &&
 				body !== undefined &&
 				Option.isSome(decodeCancellation(body))
+			const toolCall =
+				request.method === "POST" && body !== undefined && Option.isSome(decodeToolCall(body))
 			const call = cancelling ? { ...scope, signal: undefined } : scope
 			const send = Effect.gen(function* () {
 				const pass = yield* Effect.tryPromise({
@@ -106,6 +108,9 @@ const leaving = (target: string, exit: McpExit, fetchFn: typeof fetch): HttpClie
 						if (pass.valid?.() === false) {
 							throw new Error("The connection changed before this request.")
 						}
+						if (toolCall) {
+							call.dispatch.attempted = true
+						}
 						return fetchFn(target, {
 							method: request.method,
 							headers,
@@ -126,10 +131,7 @@ const leaving = (target: string, exit: McpExit, fetchFn: typeof fetch): HttpClie
 			})
 			const first = yield* send
 			// A token can lapse in flight. Discovery is safe to resend with a renewed token; a tool call is not.
-			const replays =
-				first.response.status === 401 &&
-				first.renewable &&
-				!(body !== undefined && Option.isSome(decodeToolCall(body)))
+			const replays = first.response.status === 401 && first.renewable && !toolCall
 			if (replays) {
 				void first.response.body?.cancel().catch(() => undefined)
 			}
@@ -262,10 +264,10 @@ export const callMcpTool = (
 export const describeMcpFailure = (error: McpClientError): string => {
 	const { reason } = error
 	if (reason._tag === "HttpError" && reason.status === 401) {
-		return "The MCP server did not accept the credential (401)."
+		return "The MCP server did not accept the credential (401). Check the connection before trying again."
 	}
 	if (reason._tag === "HttpError" && reason.status === 403) {
-		return "The MCP server refused the request (403)."
+		return "The MCP server refused the request (403). Check the connected account's permissions before trying again."
 	}
 	if (reason._tag === "HttpError" && reason.status === 429) {
 		return reason.retryAfter === undefined

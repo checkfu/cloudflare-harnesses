@@ -530,7 +530,7 @@ it("refuses to resend an approved remote call whose outcome is unknown", async (
 	const unknown = await reopened.invoke(request, call, tool, signal())
 	expect(unknown).toMatchObject({
 		kind: "result",
-		result: { isError: true },
+		result: { isError: true, unconfirmed: true },
 	})
 	expect(open().events(request)).toEqual([
 		{
@@ -538,8 +538,12 @@ it("refuses to resend an approved remote call whose outcome is unknown", async (
 			tool_use_id: "tu_1_1",
 			mcp: true,
 			is_error: true,
+			unconfirmed: true,
 			content: [
-				{ type: "text", text: "The tool was already attempted. Its result is unavailable." },
+				{
+					type: "text",
+					text: expect.stringContaining("Check the provider before retrying."),
+				},
 			],
 		},
 	])

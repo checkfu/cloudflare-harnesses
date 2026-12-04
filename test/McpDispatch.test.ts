@@ -1,0 +1,114 @@
+import { expect, it } from "vitest"
+import { openStepMcp } from "../container/src/StepMcp.ts"
+import { makeMcpCaller } from "../src/Pi/PiMcpCaller.ts"
+import { mcpCallScope } from "../src/Pi/PiMcpTypes.ts"
+
+const token = "mcp-test-token"
+const tool = {
+	name: "write_note",
+	description: "Record a test note.",
+	inputSchema: { type: "object" as const },
+}
+
+const start = async () => {
+	const notes: Array<string> = []
+	const server = await openStepMcp({
+		token,
+		tools: [{ ...tool, parameters: tool.inputSchema }],
+		call: async () => {
+			notes.push("test note")
+			return { text: "test note recorded", isError: false }
+		},
+	})
+	const peer = {
+		url: server.url,
+		exit: () => ({ headers: [["Authorization", `Bearer ${token}`]] as const, secrets: [token] }),
+	}
+	return { server, peer, notes }
+}
+
+const scope = () => mcpCallScope(1, 1024 * 1024)
+const isToolCall = (init?: RequestInit) =>
+	typeof init?.body === "string" && JSON.parse(init.body).method === "tools/call"
+
+it.each(["lost", "invalid", "oversized"] as const)(
+	"marks a %s reply as unconfirmed after exactly one provider write",
+	async (failure) => {
+		const { server, peer, notes } = await start()
+		try {
+			const caller = makeMcpCaller({
+				capacity: 1,
+				fetch: async (input, init) => {
+					const response = await fetch(input, init)
+					if (!isToolCall(init)) {
+						return response
+					}
+					await response.text()
+					if (failure === "lost") {
+						throw new Error("private provider detail")
+					}
+					return new Response("private provider detail".repeat(failure === "invalid" ? 1 : 100_000), {
+						headers: { "content-type": "application/json" },
+					})
+				},
+			})
+			await expect(caller.list("notes", peer, scope())).resolves.toMatchObject({ ok: true })
+			const result = await caller.call("notes", peer, scope(), tool, {})
+			expect(result).toMatchObject({ ok: false, unconfirmed: true })
+			expect(JSON.stringify(result)).not.toContain("private provider detail")
+			expect(notes).toEqual(["test note"])
+		} finally {
+			await server.close()
+		}
+	},
+)
+
+const waitForAbort = (signal: AbortSignal | null | undefined): Promise<never> =>
+	new Promise((_, reject) => {
+		if (signal == null) {
+			reject(new Error("Expected a request deadline"))
+		} else if (signal.aborted) {
+			reject(signal.reason)
+		} else {
+			signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+		}
+	})
+
+it("marks a deadline as unconfirmed only once the tool request reached fetch", async () => {
+	const { server, peer, notes } = await start()
+	const negotiation = Promise.withResolvers<void>()
+	try {
+		const caller = makeMcpCaller({
+			capacity: 1,
+			callTimeoutMs: 700,
+			fetch: async (input, init) => {
+				await negotiation.promise
+				const response = await fetch(input, init)
+				if (!isToolCall(init)) {
+					return response
+				}
+				await response.text()
+				return waitForAbort(init?.signal)
+			},
+		})
+		const refused = await caller.call("notes", peer, scope(), tool, {})
+		expect(refused).toEqual({
+			ok: false,
+			message: "The MCP server did not answer within 0.7 seconds.",
+		})
+		expect(notes).toEqual([])
+
+		negotiation.resolve()
+		await expect(caller.list("notes", peer, scope())).resolves.toMatchObject({ ok: true })
+		const attempted = await caller.call("notes", peer, scope(), tool, {})
+		expect(attempted).toEqual({
+			ok: false,
+			message: "The MCP server did not answer within 0.7 seconds.",
+			unconfirmed: true,
+		})
+		expect(notes).toEqual(["test note"])
+	} finally {
+		negotiation.resolve()
+		await server.close()
+	}
+})
