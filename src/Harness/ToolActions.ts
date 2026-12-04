@@ -6,6 +6,7 @@ import {
 	ResourceId,
 } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
+import { APPROVAL_AUTHORIZATION_CHANGED, ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import { boundToolEvents, toolUseId, toolUseOf } from "../Protocol/ToolEventBounds.ts"
 import type { TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { ToolEvent } from "../Protocol/SessionFields.ts"
@@ -39,10 +40,12 @@ export interface ManagedTool {
 	readonly server: string
 	readonly awaits: HarnessParkedCall["awaits"] | null
 	readonly resumable?: true
+	readonly authorization?: ToolAuthorization | null
 	readonly execute?: (
 		arguments_: Schema.JsonObject,
 		signal: AbortSignal,
 		taskId: number,
+		authorization?: ToolAuthorization,
 	) => Promise<ManagedToolResult | CommitToolResult>
 }
 
@@ -63,6 +66,7 @@ const Action = {
 	input: Schema.JsonObject,
 	inputHash: Schema.optionalKey(Schema.String),
 	answer: Schema.optionalKey(HarnessActionAnswer),
+	authorization: Schema.optionalKey(ToolAuthorization),
 }
 const CapturedResult = Schema.Struct({
 	result: Schema.Struct({
@@ -318,6 +322,9 @@ export const makeHarnessToolActions = (
 					},
 					input: inputHash === undefined ? input : {},
 					...(inputHash === undefined ? {} : { inputHash }),
+					...(tool.awaits !== "confirmation" || !tool.authorization
+						? {}
+						: { authorization: tool.authorization }),
 				})
 			}
 			const row = action(id)
@@ -381,6 +388,13 @@ export const makeHarnessToolActions = (
 			)
 			return toolResult(finish(id, row, output).result)
 		}
+		if (
+			row.answer?.type === "confirmation" &&
+			tool.authorization !== undefined &&
+			row.authorization === undefined
+		) {
+			return toolResult(finish(id, row, toolError(APPROVAL_AUTHORIZATION_CHANGED)).result)
+		}
 		const { execute } = tool
 		if (execute === undefined) {
 			return toolResult(finish(id, row, toolError("This tool is no longer available.")).result)
@@ -392,7 +406,13 @@ export const makeHarnessToolActions = (
 			if (isCancelled(request.operationId)) {
 				return { result: toolError("The tool was interrupted before it ran.") }
 			}
-			const output = await execute(input, signal, taskId).catch(() =>
+			const authorization = row.answer?.type === "confirmation" ? row.authorization : undefined
+			const output = await execute(
+				input,
+				signal,
+				taskId,
+				...(authorization === undefined ? [] : [authorization]),
+			).catch(() =>
 				row.tool.workspace ? unknownResult() : toolError("The tool could not complete."),
 			)
 			if (typeof output === "function") {

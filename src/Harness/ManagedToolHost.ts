@@ -3,6 +3,7 @@ import type { AgentTool } from "../Protocol/Connectors.ts"
 import { compile } from "@earendil-works/pi-schema"
 import { formats } from "@earendil-works/pi-schema/formats"
 import type * as Schema from "effect/Schema"
+import type { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import type { McpCallOutcome } from "../Pi/PiMcpTypes.ts"
 import type { HarnessTurnRequest, McpTurn } from "./TurnContract.ts"
 import type { WorkspaceTool } from "../Workspace/Tools.ts"
@@ -61,7 +62,12 @@ export interface ManagedConnector {
 	readonly outputSchema: Schema.JsonObject | undefined
 	readonly structuredOutputOptional?: true
 	readonly permission: "allow" | "ask"
-	readonly execute: (args: Schema.JsonObject, signal: AbortSignal) => Promise<McpCallOutcome>
+	readonly authorization?: ToolAuthorization | null
+	readonly execute: (
+		args: Schema.JsonObject,
+		signal: AbortSignal,
+		authorization?: ToolAuthorization | null,
+	) => Promise<McpCallOutcome>
 }
 
 export interface ManagedConnectorSession {
@@ -145,9 +151,14 @@ export const makeManagedToolHost = (options: {
 					name: tool.publicName,
 					server: tool.server,
 					awaits: tool.permission === "ask" ? "confirmation" : null,
-					execute: async (args, active, taskId) =>
+					...(tool.authorization === undefined ? {} : { authorization: tool.authorization }),
+					execute: async (args, active, taskId, authorization) =>
 						resultOf(
-							await tool.execute(args, active),
+							await tool.execute(
+								args,
+								active,
+								...(authorization === undefined ? [] : [authorization]),
+							),
 							request,
 							taskId,
 							active,
