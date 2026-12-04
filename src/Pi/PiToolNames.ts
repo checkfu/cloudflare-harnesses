@@ -35,7 +35,10 @@ const fitsPublic = (name: string): boolean =>
 
 const keyOf = (tool: NamedTool): string => JSON.stringify([tool.prefix, tool.name])
 
-export const assignToolNames = (tools: ReadonlyArray<NamedTool>): ReadonlyArray<ToolNames> => {
+export const assignToolNames = (
+	tools: ReadonlyArray<NamedTool>,
+	existing: ReadonlyArray<ToolNames> = [],
+): ReadonlyArray<ToolNames> => {
 	const distinct = [
 		...new Map(
 			tools
@@ -67,6 +70,12 @@ export const assignToolNames = (tools: ReadonlyArray<NamedTool>): ReadonlyArray<
 	for (const [key, tool] of distinct) {
 		if (tool.kept === true) {
 			take(key, `${tool.prefix}${tool.name}`)
+		}
+	}
+	for (const tool of existing) {
+		const key = keyOf(tool)
+		if (plain.has(key) && !models.has(key)) {
+			take(key, tool.model)
 		}
 	}
 	for (const [key, name] of plain) {

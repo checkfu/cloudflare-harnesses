@@ -85,10 +85,16 @@ it("keeps later catalogs available for model lookup when scripts reach their cat
 		description: "A".repeat(8_000),
 		inputSchema: { type: "object" },
 	}))
-	const sources = Array.from({ length: 6 }, (_, i) => ({
-		binding: { ...binding, name: `source${i}`, url: `https://source${i}.example/mcp` },
-		tools: { status: "listed" as const, tools },
-	}))
+	const sources = Array.from({ length: 6 }, (_, i) => {
+		const name = i === 0 ? "source-a" : i === 5 ? "source_a" : `source${i}`
+		return {
+			binding: { ...binding, name, url: `https://source${i}.example/mcp` },
+			tools: {
+				status: "listed" as const,
+				tools: [{ name: "sync", description: "Sync.", inputSchema: { type: "object" } }, ...tools],
+			},
+		}
+	})
 	expect(withinCatalog(sources).at(-1)?.tools.status).toBe("unavailable")
 	const kv = new Map(
 		sources.map(({ binding, tools }) => [
@@ -117,12 +123,22 @@ it("keeps later catalogs available for model lookup when scripts reach their cat
 	expect(catalog.connections).toEqual(
 		sources.map(({ binding }) => ({ name: binding.name, status: "listed" })),
 	)
-	const last = catalog.tools.find(({ name }) => name === "mcp__source5__entry27")
+	const last = catalog.tools.find(
+		({ server, publicName }) => server === "source_a" && publicName === "entry27",
+	)
 	expect(last?.scriptDiscoverable).toBe(false)
 	await expect(last?.describe(new AbortController().signal)).resolves.toEqual({
-		name: "mcp__source5__entry27",
+		name: last?.name,
 		input_schema: { type: "object" },
 	})
+	expect(session.toolOf("mcp__source-a__sync")).toMatchObject({
+		server: "source-a",
+		tool: "sync",
+	})
+	const competing = catalog.tools.find(
+		({ server, publicName }) => server === "source_a" && publicName === "sync",
+	)
+	expect(competing?.name).toMatch(/^mcp__source_a__sync_[a-z0-9]+$/u)
 })
 
 it("loads one exact schema from the original authorized catalog after reopening", async () => {

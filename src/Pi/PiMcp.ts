@@ -166,6 +166,7 @@ export interface McpRegistered {
 export const mcpRegistry = (
 	servers: ReadonlyArray<McpServerEntry>,
 	agentTools: ReadonlyArray<AgentTool> = [],
+	existingNames: ReadonlyArray<ToolNames> = [],
 ) => {
 	const offered = servers.flatMap(({ binding, tools, authorization }) => {
 		if (tools.status !== "listed") {
@@ -186,12 +187,15 @@ export const mcpRegistry = (
 		}
 	}
 	const byName = new Map<string, McpRegistered>()
-	for (const names of assignToolNames([
-		...offered.map(({ prefix, tool }) => ({ prefix, name: tool.name })),
-		...agentTools.flatMap((tool) =>
-			tool.type === "custom" ? [{ prefix: "", name: tool.name, kept: true }] : [],
-		),
-	])) {
+	for (const names of assignToolNames(
+		[
+			...offered.map(({ prefix, tool }) => ({ prefix, name: tool.name })),
+			...agentTools.flatMap((tool) =>
+				tool.type === "custom" ? [{ prefix: "", name: tool.name, kept: true }] : [],
+			),
+		],
+		existingNames,
+	)) {
 		const entry = offeredAs.get(names.prefix)?.get(names.name)
 		if (entry !== undefined) {
 			byName.set(names.model, {

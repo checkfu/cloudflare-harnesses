@@ -609,7 +609,30 @@ export const makeSessionMcp = (options: {
 			}
 		})
 
-	let registry: McpRegistry = mcpRegistry(servers(), options.agentTools())
+	const discoverCatalog = () => {
+		const declared = options.agentTools()
+		const discovered = servers()
+		const scriptCatalog = withinCatalog(discovered, declared)
+		const original = mcpRegistry(scriptCatalog, declared)
+		// A parked turn can already refer to the model aliases from the script-sized catalog.
+		const registry = scriptCatalog.every((entry, index) => entry === discovered[index])
+			? original
+			: mcpRegistry(
+					discovered,
+					declared,
+					Array.from(original.byName.values(), ({ names }) => names),
+				)
+		return {
+			discovered,
+			registry,
+			scriptSources: new Set(
+				scriptCatalog.flatMap(({ binding, tools }) =>
+					tools.status === "listed" ? [binding.name] : [],
+				),
+			),
+		}
+	}
+	let registry: McpRegistry = discoverCatalog().registry
 
 	const send = options.fetch ?? fetch
 
@@ -737,15 +760,9 @@ export const makeSessionMcp = (options: {
 		}
 	}
 	const refresh = () => {
-		const declared = options.agentTools()
-		const discovered = servers()
-		registry = mcpRegistry(discovered, declared)
-		const scriptSources = new Set(
-			withinCatalog(discovered, declared).flatMap(({ binding, tools }) =>
-				tools.status === "listed" ? [binding.name] : [],
-			),
-		)
-		return { discovered, scriptSources }
+		const catalog = discoverCatalog()
+		registry = catalog.registry
+		return catalog
 	}
 	const connectionsOf = (
 		kept: ReadonlyArray<McpServerEntry>,
