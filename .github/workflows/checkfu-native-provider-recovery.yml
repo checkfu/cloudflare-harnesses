@@ -1,0 +1,53 @@
+name: Verify Checkfu recovery after an invalid provider stream
+
+on:
+  push:
+    branches: [verify/checkfu-native-provider-recovery]
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    name: Recover Grok Build after an invalid provider frame
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    env:
+      BUN_CONFIG_HTTP_IDLE_TIMEOUT: "30"
+      CHECKFU_LOG_DOCKER_READINESS: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - id: base
+        run: echo "sha=$(cat .checkfu-validation/checkfu-base)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: checkfu/checkfu
+          ref: ${{ steps.base.outputs.sha }}
+          path: checkfu
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: checkfu/package.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Start from the public npm package pin
+        working-directory: checkfu
+        run: |
+          test "$(git rev-parse HEAD)" = "$(cat ../.checkfu-validation/checkfu-base)"
+          git apply --check ../.checkfu-validation/native-provider-recovery.patch
+          git apply ../.checkfu-validation/native-provider-recovery.patch
+          bun install --frozen-lockfile --ignore-scripts
+      - name: Observe the next turn and reconcile the prior ledger
+        working-directory: checkfu
+        run: |
+          bun run --cwd apps/api test:workerd test/workerd/Harnesses.workerd.ts --tagsFilter native-malformed-tool-stream --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/grok-recovery.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: grok-recovery
+          path: ${{ runner.temp }}/grok-recovery.json
+          if-no-files-found: warn
