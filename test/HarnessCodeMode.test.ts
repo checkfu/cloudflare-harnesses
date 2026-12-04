@@ -5,6 +5,7 @@ import { MAX_STORE_VALUE_CHARS } from "@earendil-works/pi-codemode/portable"
 import * as Schema from "effect/Schema"
 import { beforeEach, expect, it, vi } from "vitest"
 import { withHarnessCodeMode } from "../src/Harness/HarnessCodeMode.ts"
+import { openCustomHarness } from "../src/Harness/CustomHarness.ts"
 import type { ConnectorDiscovery } from "../src/Harness/ConnectorSearch.ts"
 import type { HarnessToolDeclaration, HarnessToolOutcome } from "../src/Harness/HarnessTools.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
@@ -218,14 +219,21 @@ const makeFixture = (
 					),
 	)
 	const declared = options.declaration ?? report
-	const list = async () => [declared]
+	const list = async () => options.connectors ?? [declared]
 	const host = withHarnessCodeMode({
 		host: {
 			list,
 			connectorCatalog: async () => ({
 				tools: options.connectors ?? [declared],
 				connections: options.connections ?? [],
+				canDescribe: true,
 			}),
+			describeConnector: async (_request, name) => {
+				const tool = (options.connectors ?? [declared]).find((candidate) => candidate.name === name)
+				return tool === undefined
+					? undefined
+					: { name, input_schema: Schema.decodeUnknownSync(Schema.JsonObject)(tool.parameters) }
+			},
 			listAutomaticallyAllowed: async () => (options.allowed === false ? [] : [declared]),
 			call,
 		},
@@ -337,6 +345,120 @@ it("ranks exact callable names and pages whole summaries without invoking tools"
 	)
 	expect(second.nextOffset).toBeNull()
 	expect(call).not.toHaveBeenCalled()
+})
+
+it("bounds large connector declarations and describes an exact tool without dispatching it", async () => {
+	const parameters: HarnessToolDeclaration["parameters"] = {
+		type: "object",
+		properties: { order: { type: "string", description: "📦".repeat(140) } },
+		required: ["order"],
+		additionalProperties: false,
+	}
+	const connectors = ["warehouse", "dispatch"].flatMap((server) =>
+		Array.from({ length: 32 }, (_, index) => ({
+			name: `mcp__${server}__order${index}`,
+			description: `Read order ${index}.`,
+			parameters,
+		})),
+	)
+	const { host, call } = makeFixture(output("delivered"), { connectors })
+	const offered = await host.list(request)
+	const bytes = new TextEncoder().encode(JSON.stringify(offered)).length
+	expect(bytes).toBeLessThanOrEqual(32 * 1024)
+	expect(offered.map(({ name }) => name)).toEqual([
+		"codemode",
+		"tool_search",
+		"mcp__describe_tool",
+		"mcp__call_tool",
+	])
+	const target = "mcp__dispatch__order23"
+	const signal = new AbortController().signal
+	await expect(
+		host.call(
+			request,
+			{ id: "describe", name: "mcp__describe_tool", arguments: { name: target } },
+			signal,
+		),
+	).resolves.toMatchObject(output(JSON.stringify({ name: target, input_schema: parameters })))
+	expect(call).not.toHaveBeenCalled()
+	const args = { order: "shipping-23" }
+	await expect(
+		host.call(
+			request,
+			{ id: "deliver", name: "mcp__call_tool", arguments: { name: target, arguments: args } },
+			signal,
+		),
+	).resolves.toMatchObject(output("delivered"))
+	expect(call).toHaveBeenCalledExactlyOnceWith(
+		request,
+		{ id: "deliver", name: target, arguments: args },
+		signal,
+	)
+})
+
+it("keeps a custom harness cursor bounded while recovering an exact connector call", async () => {
+	const target = { ...report, name: "mcp__shipping__report" }
+	const connectors = [
+		target,
+		...Array.from({ length: 48 }, (_, index) => ({
+			...report,
+			name: `mcp__shipping__entry${index}`,
+			description: "Archived report. ".repeat(90),
+		})),
+	]
+	const { call, host } = makeFixture(output("delivered"), { connectors })
+	const state = new Map<string, unknown>()
+	const runtime = storageOf(state, [], undefined)
+	const version = 1
+	const send = vi.fn<typeof fetch>()
+	const sendCall = (id: string, name: string, args: Schema.JsonObject) =>
+		Response.json({ version, type: "tool_call", id, name, arguments: args })
+	send
+		.mockResolvedValueOnce(sendCall("schema", "mcp__describe_tool", { name: target.name }))
+		.mockResolvedValueOnce(sendCall("send", "mcp__call_tool", { name: target.name, arguments: {} }))
+		.mockResolvedValueOnce(Response.json({ version, type: "reply", text: "Ready." }))
+	const approval = {
+		tool_use_id: "tu_1_2",
+		awaits: "confirmation" as const,
+		name: "report",
+		mcp_server_name: "shipping",
+		input: {},
+	}
+	call.mockResolvedValueOnce({ kind: "paused", action: approval })
+	const open = () =>
+		openCustomHarness({
+			ctx: { id: { name: "sess_fixture" }, storage: { ...runtime, setAlarm: async () => {} } },
+			first: request,
+			tools: host,
+			history: () => [],
+			restoreWorkspace: () => {},
+			endpoint: "https://harness.example/step",
+			token: "fixture",
+			send,
+		})
+	const signal = new AbortController().signal
+	expect(await open().settle(request, signal)).toEqual({ ok: "paused", calls: [approval] })
+	const saved = JSON.stringify(Array.from(state.values()))
+	expect(new TextEncoder().encode(saved).byteLength).toBeLessThan(32 * 1024)
+	expect(saved).not.toContain(connectors[1]!.description)
+	const read = JSON.parse(String(send.mock.calls[1]?.[1]?.body))
+	expect(read).toMatchObject({
+		tool_results: [
+			{
+				id: "schema",
+				text: JSON.stringify({ name: target.name, input_schema: target.parameters }),
+			},
+		],
+	})
+	expect(await open().settle(request, signal)).toMatchObject({
+		ok: true,
+		reply: { text: "Ready." },
+	})
+	expect(send).toHaveBeenCalledTimes(3)
+	expect(call.mock.calls.map(([, tool]) => tool)).toEqual([
+		{ id: "send", name: target.name, arguments: {} },
+		{ id: "send", name: target.name, arguments: {} },
+	])
 })
 
 it("describes and returns the HTTP text fallback in a script", async () => {

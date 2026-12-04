@@ -20,6 +20,13 @@ const Search = Schema.Struct({
 	),
 })
 const decodeSearch = Schema.decodeUnknownOption(Search)
+const CallableName = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(192))
+const ExactTool = Schema.Struct({ name: CallableName })
+const ExactCall = Schema.Struct({ name: CallableName, arguments: Schema.JsonObject })
+
+export const decodeConnectorTool = Schema.decodeUnknownOption(ExactTool)
+export const decodeConnectorCall = Schema.decodeUnknownOption(ExactCall)
+export const CONNECTOR_DEFINITION_UNAVAILABLE = "The exact tool schema is unavailable or too large."
 
 export const connectorSearchExtensionName = "tool-search"
 export const connectorSearchTool: WorkspaceTool = {
@@ -27,6 +34,30 @@ export const connectorSearchTool: WorkspaceTool = {
 	description:
 		"Find an enabled MCP tool or OpenAPI operation by name or purpose. Read connector catalog status and pass nextOffset as offset for more matches.",
 	parameters: toolParameters(Search),
+}
+
+export const connectorDefinitionTool: WorkspaceTool = {
+	name: "mcp__describe_tool",
+	description: "Read the exact JSON input schema for a connector tool named by tool_search.",
+	parameters: toolParameters(ExactTool),
+}
+
+export const connectorCallTool: WorkspaceTool = {
+	name: "mcp__call_tool",
+	description:
+		"Call the exact connector tool with arguments that match its schema from mcp__describe_tool.",
+	parameters: toolParameters(ExactCall),
+}
+
+export const connectorSearchWithSchema: WorkspaceTool = {
+	...connectorSearchTool,
+	description: `${connectorSearchTool.description} Pass an exact name to mcp__describe_tool for its schema.`,
+}
+
+export interface ConnectorDefinition {
+	readonly name: string
+	readonly input_schema: Schema.JsonObject
+	readonly output_schema?: Schema.JsonObject
 }
 
 export interface ConnectorDiscovery {
@@ -37,9 +68,28 @@ export interface ConnectorDiscovery {
 export interface ConnectorCatalog {
 	readonly tools: ReadonlyArray<ToolCatalogEntry>
 	readonly connections: ReadonlyArray<ConnectorDiscovery>
+	readonly canDescribe?: boolean
 }
 
 const encoder = new TextEncoder()
+
+const MODEL_CATALOG_BYTES = 32 * 1024
+
+export const largeConnectorCatalog = (declarations: ReadonlyArray<ToolCatalogEntry>): boolean => {
+	let bytes = 2
+	for (const declaration of declarations) {
+		bytes += encoder.encode(JSON.stringify(declaration)).byteLength + 1
+		if (bytes > MODEL_CATALOG_BYTES) {
+			return true
+		}
+	}
+	return false
+}
+
+export const connectorDefinitionText = (definition: ConnectorDefinition): string | undefined => {
+	const text = JSON.stringify(definition)
+	return encoder.encode(text).byteLength <= MAX_TOOL_RESULT_TEXT_LENGTH ? text : undefined
+}
 
 export const parseConnectorSearch = (input: unknown) => {
 	const parsed = decodeSearch(input)
