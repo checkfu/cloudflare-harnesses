@@ -34,6 +34,40 @@ export const boundedToolImages = (content: WorkspaceToolResult["content"], room:
 	return { retained, room }
 }
 
+export const interleaveToolImages = (
+	content: WorkspaceToolResult["content"],
+	images: ReadonlyArray<HarnessToolImage>,
+	textLength = Number.POSITIVE_INFINITY,
+): WorkspaceToolResult["content"] => {
+	const kept: Array<WorkspaceToolResult["content"][number]> = []
+	let text: Array<string> = []
+	let textOffset = 0
+	let imageIndex = 0
+	const flush = () => {
+		const joined = text.join("\n")
+		if (joined !== "") {
+			kept.push({ type: "text", text: joined })
+		}
+		text = []
+	}
+	for (const part of content) {
+		if (part.type === "text") {
+			if (textOffset <= textLength) {
+				text.push(truncateText(part.text, textLength - textOffset))
+			}
+			textOffset += part.text.length + 1
+		} else if (part === images[imageIndex]) {
+			flush()
+			kept.push(part)
+			imageIndex++
+		}
+	}
+	flush()
+	return kept
+}
+
+const truncationNotice = "\n[Tool result truncated.]"
+
 export const modelToolText = (result: WorkspaceToolResult, truncated?: true): string => {
 	const text = result.content
 		.flatMap((part) => (part.type === "text" ? [part.text] : []))
@@ -41,9 +75,33 @@ export const modelToolText = (result: WorkspaceToolResult, truncated?: true): st
 	if (truncated !== true) {
 		return text
 	}
-	const notice = "\n[Tool result truncated.]"
 	const limit = Math.max(MAX_TOOL_RESULT_TEXT_LENGTH, text.length)
-	return truncateText(text, limit - notice.length) + notice
+	return truncateText(text, limit - truncationNotice.length) + truncationNotice
+}
+
+export const modelToolContent = (
+	result: WorkspaceToolResult,
+	truncated?: true,
+): WorkspaceToolResult["content"] => {
+	if (truncated !== true) {
+		return result.content
+	}
+	const text = modelToolText(result, true)
+	const images = result.content.filter((part) => part.type === "image")
+	if (images.length === 0) {
+		return [{ type: "text", text }]
+	}
+	const kept = [
+		...interleaveToolImages(result.content, images, text.length - truncationNotice.length),
+	]
+	const index = kept.findLastIndex((part) => part.type === "text")
+	const last = kept[index]
+	if (last?.type === "text") {
+		kept[index] = { type: "text", text: last.text + truncationNotice }
+	} else {
+		kept.push({ type: "text", text: truncationNotice.slice(1) })
+	}
+	return kept
 }
 
 export interface HarnessToolHost {

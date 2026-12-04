@@ -251,6 +251,21 @@ ${caption.text}`,
 	},
 )
 
+it("replays inline images between their original captions", async () => {
+	const { open, snapshot } = fixture(true)
+	const selected = { ...request, harness: "claude-code" as const }
+	const content = [caption, image, { type: "text" as const, text: "After chart." }]
+	const execute = vi.fn(async () => ({ content, isError: false }))
+	const tool = { name: "lookup", server: "reports", awaits: null, execute }
+
+	await expect(open().invoke(selected, call, tool, signal())).resolves.toEqual({
+		kind: "result",
+		result: { content, isError: false },
+	})
+	expect(open(snapshot()).resultContent(selected, call.id)).toEqual(content)
+	expect(execute).toHaveBeenCalledOnce()
+})
+
 it("retains an admitted image for private replay without adding it to public tool events", async () => {
 	const { open, snapshot } = fixture(true)
 	const first = open()

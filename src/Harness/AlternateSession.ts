@@ -229,7 +229,7 @@ export const makeAlternateSession = (
 								format: format === "openai-completions" ? "chat-completions" : format,
 							},
 							pricing: snapshotRequestPricing(pricing.model, pricing.evidence),
-							...(nativeVision ? { toolImageContent: actions.resultContent } : {}),
+							...(nativeVision ? { toolResultContent: actions.resultContent } : {}),
 							relay,
 							send,
 							history: (request) => alternate.history(request),

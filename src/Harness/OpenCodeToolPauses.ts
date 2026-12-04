@@ -3,7 +3,7 @@ import type { SessionRequest } from "@opencode/plugin/promise/session"
 import type { Result } from "@opencode/plugin/promise/tool"
 import type { HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import type { WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
-import { modelToolText } from "./HarnessTools.ts"
+import { modelToolContent, modelToolText } from "./HarnessTools.ts"
 import type { HarnessToolHost } from "./HarnessTools.ts"
 import { nativeOperationId } from "./HarnessTurn.ts"
 import type { HarnessParkedOutcome } from "./HarnessTurn.ts"
@@ -62,21 +62,14 @@ export const openCodeToolContent = (
 	result: WorkspaceToolResult,
 	truncated?: true,
 ): NonNullable<Result["content"]> => {
-	const text = modelToolText(result, truncated)
-	const images = result.content.flatMap((part) =>
-		part.type === "image"
-			? [
-					{
-						type: "file" as const,
-						mime: part.mimeType,
-						uri: `data:${part.mimeType};base64,${part.data}`,
-					},
-				]
-			: [],
+	if (!result.content.some((part) => part.type === "image")) {
+		return modelToolText(result, truncated)
+	}
+	return modelToolContent(result, truncated).map((part) =>
+		part.type === "text"
+			? part
+			: { type: "file", mime: part.mimeType, uri: `data:${part.mimeType};base64,${part.data}` },
 	)
-	return images.length === 0
-		? text
-		: [...(text === "" ? [] : [{ type: "text" as const, text }]), ...images]
 }
 
 const markerOf = ({ result }: ToolResult): string | undefined => {
@@ -275,16 +268,10 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 					}
 					storage.kv.put<ToolCheckpoint>(markerKey(marker), {
 						...saved,
-						result:
-							result.truncated === true
-								? {
-										...result.result,
-										content: [
-											{ type: "text", text: modelToolText(result.result, true) },
-											...result.result.content.filter((part) => part.type === "image"),
-										],
-									}
-								: result.result,
+						result: {
+							...result.result,
+							content: modelToolContent(result.result, result.truncated),
+						},
 					})
 				}
 				await stop(nativeId(operation, current.number))

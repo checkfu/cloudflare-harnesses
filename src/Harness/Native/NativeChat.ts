@@ -87,22 +87,22 @@ const sessionTitleReply = (model: string) => {
 	)
 }
 
-const withToolImages = (
+const withToolContent = (
 	messages: ReadonlyArray<Schema.JsonObject>,
-	images: NativeModelScope["toolImages"],
+	results: NativeModelScope["toolContent"],
 ): ReadonlyArray<Schema.JsonObject> => {
-	if (images === undefined || images.size === 0) {
+	if (results === undefined || results.size === 0) {
 		return messages
 	}
-	const content = Array.from(images, ([id, parts]) => [
-		{ type: "text", text: `Images from completed Checkfu tool call ${id}.` },
-		...parts.map(({ data, mimeType }) => ({
-			type: "image_url",
-			image_url: { url: `data:${mimeType};base64,${data}` },
-		})),
+	const content = Array.from(results, ([id, result]) => [
+		{ type: "text", text: `Results from completed Checkfu tool call ${id}.` },
+		...result.content.map((part) =>
+			part.type === "text"
+				? part
+				: { type: "image_url", image_url: { url: `data:${part.mimeType};base64,${part.data}` } },
+		),
 	]).flat()
-	// Chat Completions accepts images in user content. The vendor harness has
-	// already supplied these completed calls and their text results in its prompt.
+	// Chat Completions accepts images in user content. Keep its captions in the same attachment.
 	return [...messages, { role: "user", content }]
 }
 
@@ -141,7 +141,7 @@ export const makeNativeChat = (
 		})
 		const payload = {
 			model,
-			messages: withToolImages(messages, scope.toolImages),
+			messages: withToolContent(messages, scope.toolContent),
 			stream: true,
 			stream_options: { include_usage: true },
 			...(max_completion_tokens === undefined ? {} : { max_completion_tokens }),

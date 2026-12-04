@@ -18,7 +18,11 @@ import { SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
 import { workspaceOutputLimits } from "../Workspace/Tools.ts"
 import type { WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
 import { McpContent } from "../Pi/PiMcpTypes.ts"
-import { boundedToolImages, MAX_HARNESS_TOOL_IMAGE_CHARS } from "./HarnessTools.ts"
+import {
+	boundedToolImages,
+	interleaveToolImages,
+	MAX_HARNESS_TOOL_IMAGE_CHARS,
+} from "./HarnessTools.ts"
 import type { HarnessToolOutcome, HarnessToolResult } from "./HarnessTools.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
 
@@ -153,12 +157,10 @@ export const makeHarnessToolActions = (
 			encoder.encode(JSON.stringify(structuredOutput)).length <= SCRIPT_LIMITS.resultBytes
 		const captured: CapturedResult = {
 			result: {
-				content: [
-					...(bounded === "" && retained.length > 0
-						? []
-						: [{ type: "text" as const, text: bounded }]),
-					...retained,
-				],
+				content:
+					retained.length === 0
+						? [{ type: "text", text: bounded }]
+						: interleaveToolImages(output.content, retained, bounded.length),
 				isError: output.isError,
 				...(fitsStructuredOutput ? { structuredOutput } : {}),
 			},
