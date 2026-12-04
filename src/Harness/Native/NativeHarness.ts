@@ -155,6 +155,7 @@ export const openNativeHarness = (options: {
 							reply: {
 								thinking: null,
 								text: ending.text,
+								...(ending.truncated === undefined ? {} : { truncated: ending.truncated }),
 								...zeroUsage,
 								stop_reason: { type: "refusal" },
 							},
