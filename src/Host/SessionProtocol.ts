@@ -1,5 +1,5 @@
 export { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
-export { conversationName } from "../Harness/RuntimeConversation.ts"
+export { canonicalSessionOf, conversationName } from "../Harness/RuntimeConversation.ts"
 export {
 	HarnessActionAnswer,
 	HarnessRecoveredTurn,

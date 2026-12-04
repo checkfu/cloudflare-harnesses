@@ -24,6 +24,8 @@ For container harnesses, build `container/Dockerfile` from the installed package
 
 To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. [Deploy the starter](examples/custom-harness)
 
+Use `/storage-manifest` to include the runtime’s storage shapes in your deployment compatibility checks.
+
 ## Run checks
 
 Use Node 24 and the Bun version in `package.json`.

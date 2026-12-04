@@ -12,7 +12,6 @@ import type * as CodemodeSource from "@earendil-works/pi-codemode/source"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { connectorSearchExtensionName } from "../Harness/ConnectorSearch.ts"
-import { SCRIPT_OUTPUT_DIRECTORY } from "../Workspace/Paths.ts"
 import { SCRIPT_DEADLINE, SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
 import type { ScriptDeadline, ScriptLimits } from "../Workspace/CodeModeLimits.ts"
 
@@ -260,15 +259,28 @@ const refused = (): Promise<Result<never, FileError>> =>
 		error: new FileError("not_supported", "Scripts can only save their output."),
 	})
 
-export const scriptOutputEnv = (write: WorkspaceWrite): ExecutionEnv => ({
-	id: "checkfu-workspace",
-	cwd: "/workspace",
+export interface ScriptOutputLocation {
+	readonly cwd: string
+	readonly directory: string
+}
+
+export const scriptOutputEnv = (
+	output: ScriptOutputLocation | undefined,
+	write: WorkspaceWrite,
+): ExecutionEnv => ({
+	id: "host-workspace",
+	cwd: output?.cwd ?? "/",
 	createTempDir: (prefix) =>
-		Promise.resolve({
-			ok: true,
-			value: `${SCRIPT_OUTPUT_DIRECTORY}/${prefix ?? "script-"}${crypto.randomUUID()}`,
-		}),
+		output === undefined
+			? refused()
+			: Promise.resolve({
+					ok: true,
+					value: `${output.directory}/${prefix ?? "script-"}${crypto.randomUUID()}`,
+				}),
 	writeFile: async (path, content, context) => {
+		if (output === undefined) {
+			return refused()
+		}
 		if (context.abortSignal?.aborted) {
 			return {
 				ok: false,

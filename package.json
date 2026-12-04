@@ -1,6 +1,6 @@
 {
 	"name": "@checkfu/cloudflare-harnesses",
-	"version": "0.0.14",
+	"version": "0.0.15",
 	"description": "Run Claude Code, Codex, OpenCode, DeepSeek, Pi, Antigravity, Grok Build, or your own agent harness on Cloudflare Workers with durable sessions.",
 	"license": "MIT",
 	"type": "module",
@@ -42,6 +42,10 @@
 		"./session-protocol": {
 			"types": "./dist/Host/SessionProtocol.d.ts",
 			"import": "./dist/Host/SessionProtocol.js"
+		},
+		"./storage-manifest": {
+			"types": "./dist/Host/StorageManifest.d.ts",
+			"import": "./dist/Host/StorageManifest.js"
 		},
 		"./providers": {
 			"types": "./dist/Host/Providers.d.ts",

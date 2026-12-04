@@ -3,7 +3,6 @@ import { MAX_MESSAGE_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import { openDeepSeekSession } from "@checkfu/deepseek-durable-objects"
 import type { DeepSeekStorage } from "@checkfu/deepseek-durable-objects"
-import { SESSION_OUTPUTS_PATH } from "../../Workspace/Paths.ts"
 import { modelToolText } from "../HarnessTools.ts"
 import type { HarnessToolHost } from "../HarnessTools.ts"
 import { failedHarnessTurn, interruptedTurn } from "../HarnessTurn.ts"
@@ -55,11 +54,6 @@ export const openDeepSeek = async (options: {
 		first,
 		...(options.publishedSeed === undefined ? {} : { publishedSeed: options.publishedSeed }),
 		...(options.startPreview === undefined ? {} : { startPreview: options.startPreview }),
-		systemInstructions:
-			first.repliesOnly === true
-				? ""
-				: `Use Checkfu workspace tools to work with files and commands. Save files to share under ${SESSION_OUTPUTS_PATH}.`,
-		waitingForTool: "Waiting for the Checkfu tool result.",
 		tools: {
 			list: (request, signal) => tools.list(request, signal),
 			call: async (request, call, signal) => {

@@ -7,7 +7,6 @@ import * as Schema from "effect/Schema"
 import type { SessionRequest } from "@opencode/plugin/promise/session"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
-import { SESSION_OUTPUTS_PATH } from "../Workspace/Paths.ts"
 import type { CapabilityStartContext, LifecycleJobContext } from "agents/lifecycle"
 import { OpenCodeReceiptRecovery } from "./OpenCodeReceiptRecovery.ts"
 import { openCodeRequestUsage } from "./OpenCodeRequestUsage.ts"
@@ -137,7 +136,7 @@ export const openOpenCode = async (options: {
 		tools = declarations
 	}
 	let registry: OpenCodeToolRegistry = {}
-	class CheckfuOpenCodeHarness extends OpenCodeHarness {
+	class ManagedOpenCodeHarness extends OpenCodeHarness {
 		override async onStart(context: CapabilityStartContext): Promise<void> {
 			if (pauses.isBlocked()) {
 				return
@@ -169,7 +168,7 @@ export const openOpenCode = async (options: {
 			return super.onJob(context)
 		}
 	}
-	const harness = new CheckfuOpenCodeHarness({
+	const harness = new ManagedOpenCodeHarness({
 		defaults: { model: { providerID, id: modelID } },
 		opencode: async ({ storage }: { readonly storage: typeof options.ctx.storage }) => {
 			const currentRegistry: typeof registry = {}
@@ -195,14 +194,7 @@ export const openOpenCode = async (options: {
 					compaction: { background: false },
 					agents: {
 						build: {
-							system: [
-								options.first.system,
-								options.first.repliesOnly === true
-									? undefined
-									: `Use Checkfu's workspace tools for files and commands. Files saved in ${SESSION_OUTPUTS_PATH} are collected after the turn.`,
-							]
-								.filter(Boolean)
-								.join("\n\n"),
+							system: options.first.system ?? "",
 						},
 						plan: { disabled: true },
 						general: { disabled: true },
@@ -224,7 +216,7 @@ export const openOpenCode = async (options: {
 								editor.add({
 									info: {
 										id: providerID,
-										name: "Checkfu",
+										name: "Managed provider",
 										activation: "enabled",
 										package: PROVIDER_PACKAGE,
 										settings: {
@@ -289,7 +281,7 @@ export const openOpenCode = async (options: {
 										options: { codemode: false },
 										execute: async (input, native) => {
 											if (native.sessionID !== ROOT_SESSION) {
-												throw new Error("Checkfu workspace tools require the root session.")
+												throw new Error("Workspace tools require the root session.")
 											}
 											const messages = decodeMessages(
 												await context.session.context({ sessionID: native.sessionID }),
@@ -316,7 +308,7 @@ export const openOpenCode = async (options: {
 													: undefined
 											if (request === undefined) {
 												throw new Error(
-													"Checkfu could not identify the turn issuing this tool call.",
+													"The runtime could not identify the turn issuing this tool call.",
 												)
 											}
 											const call = {

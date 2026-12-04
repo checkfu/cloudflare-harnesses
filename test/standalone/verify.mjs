@@ -5,6 +5,7 @@ import { join } from "node:path"
 import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/cloudflare-harnesses"
 import { HarnessTurnRequest as hostTurnRequest } from "@checkfu/cloudflare-harnesses/session-protocol"
+import { harnessStorageManifest } from "@checkfu/cloudflare-harnesses/storage-manifest"
 import { harnessWorkerdPlugins } from "@checkfu/cloudflare-harnesses/workerd"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
@@ -12,6 +13,7 @@ import { modelResponse } from "./messages.mjs"
 import { verifyStarter } from "./verify-starter.mjs"
 
 assert.equal(hostTurnRequest, HarnessTurnRequest)
+assert.ok(harnessStorageManifest.some(({ id }) => id === "session-table:checkfu_turn_calls"))
 assert.deepEqual(HARNESS_IDS, [
 	"pi",
 	"deepseek",
@@ -28,6 +30,7 @@ const compatibilityFlags = ["nodejs_compat"]
 const directory = await mkdtemp(join(tmpdir(), "cloudflare-harness-"))
 const script = join(directory, "worker.mjs")
 
+const hostWorkspacePrompt = "The host collects deliverables in /customer/exports."
 let deepSeekRequests = 0
 const startWorker = () =>
 	new Miniflare(
@@ -38,13 +41,15 @@ const startWorker = () =>
 			modules: [{ type: "ESModule", path: script }],
 			durableObjects: { SESSIONS: { className: "Session", useSQLite: true } },
 			resourcePersistencePath: join(directory, "storage"),
-			outboundService: (request) => {
+			outboundService: async (request) => {
 				const { origin } = new URL(request.url)
 				if (origin === "https://provider.invalid") {
+					assert.ok(JSON.stringify(await request.clone().json()).includes(hostWorkspacePrompt))
 					deepSeekRequests++
 					return modelResponse(request, "Installed DeepSeek reply.")
 				}
 				if (origin === "https://api.anthropic.com") {
+					assert.ok(JSON.stringify(await request.clone().json()).includes(hostWorkspacePrompt))
 					return modelResponse(request, "Installed OpenCode reply.")
 				}
 				return new Response("Unexpected outbound traffic.", { status: 502 })
@@ -119,6 +124,7 @@ try {
 	for (const [name, provider, modelId, text] of [
 		["pi", "anthropic", "claude-sonnet-4-6", "Installed Pi reply."],
 		["deepseek", "deepseek", "deepseek-v4.1-flash", "Installed DeepSeek reply."],
+		["deepseek-host", "deepseek", "deepseek-v4.1-flash", "Installed DeepSeek reply."],
 		["opencode", "anthropic", "claude-sonnet-4-6", "Installed OpenCode reply."],
 	]) {
 		const outcome = await post(worker, `/${name}`, {
@@ -128,6 +134,7 @@ try {
 			modelId,
 			system: null,
 			text: "Confirm the installed harness responds.",
+			systemContext: hostWorkspacePrompt,
 			unpublishedOperationIds: [],
 		})
 		assert.equal(outcome.ok, true, JSON.stringify(outcome))
@@ -150,6 +157,7 @@ try {
 		modelId: "deepseek-v4.1-flash",
 		system: null,
 		text: "Continue the installed DeepSeek session.",
+		systemContext: hostWorkspacePrompt,
 		unpublishedOperationIds: [],
 	}
 	const incompatible = { ...deepSeekTurn, modelId: "deepseek-v4-pro" }
@@ -177,7 +185,10 @@ try {
 	await worker?.dispose()
 	await rm(directory, { recursive: true, force: true })
 }
-await verifyStarter({ compatibilityDate, directory: await mkdtemp(join(tmpdir(), "cloudflare-harness-starter-")) })
+await verifyStarter({
+	compatibilityDate,
+	directory: await mkdtemp(join(tmpdir(), "cloudflare-harness-starter-")),
+})
 
 process.stdout.write(
 	"Installed tarball passed the BYOH starter, BYOH restart and replay, and metered Pi, DeepSeek, and OpenCode turns.\n",

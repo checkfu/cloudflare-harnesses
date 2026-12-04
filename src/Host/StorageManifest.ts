@@ -1,0 +1,54 @@
+import * as Schema from "effect/Schema"
+import { HarnessPauseRow, ReportedTools } from "../Harness/AlternateTurns.ts"
+import { HarnessActionRow } from "../Harness/ToolActions.ts"
+import { HarnessSettledTurn } from "../Harness/TurnContract.ts"
+import { PiAdmittedExecution } from "../Pi/Admission.ts"
+import { ActionMemo } from "../Pi/PiActions.ts"
+import { CHECKFU_PI_DOCS } from "../Pi/PiDocRegistry.ts"
+import { piDocPersistedSchema } from "../Pi/PiDocStorage.ts"
+import { McpCatalogEntry } from "../Pi/PiMcpSession.ts"
+import { TURN_CALLS_TABLE } from "../Pi/PiTurnCalls.ts"
+import { CANCELLED_OPS_TABLE } from "../Pi/TurnFence.ts"
+import { ModelUsage, PositiveInt } from "../Protocol/SessionFields.ts"
+
+export interface HarnessStorageShape {
+	readonly id: string
+	readonly kind: "harness-record" | "pi-doc" | "session-table"
+	readonly schema: Schema.Codec<unknown, unknown, never, never>
+}
+
+const harnessRecords = {
+	action: HarnessActionRow,
+	"mcp-catalog": McpCatalogEntry,
+	"pi-action-memo": ActionMemo,
+	"pi-admitted-execution": PiAdmittedExecution,
+	outcome: HarnessSettledTurn,
+	pause: HarnessPauseRow,
+	"pause-usage": ModelUsage,
+	"reported-tools": ReportedTools,
+	"tool-slot": PositiveInt,
+} as const
+
+/** Shapes tracked by host deployment compatibility checks. IDs are retained across releases. */
+export const harnessStorageManifest: ReadonlyArray<HarnessStorageShape> = Object.freeze([
+	...CHECKFU_PI_DOCS.map((spec): HarnessStorageShape => ({
+		id: `pi-doc:${spec.token.definition.kind}`,
+		kind: "pi-doc",
+		schema: piDocPersistedSchema(spec),
+	})),
+	...Object.entries(harnessRecords).map(([name, schema]): HarnessStorageShape => ({
+		id: `harness-record:${name}`,
+		kind: "harness-record",
+		schema: Schema.toType(schema),
+	})),
+	{
+		id: "session-table:checkfu_cancelled_ops",
+		kind: "session-table",
+		schema: Schema.Literal(CANCELLED_OPS_TABLE),
+	},
+	{
+		id: "session-table:checkfu_turn_calls",
+		kind: "session-table",
+		schema: Schema.Literal(TURN_CALLS_TABLE),
+	},
+])

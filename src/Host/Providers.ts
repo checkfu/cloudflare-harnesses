@@ -16,6 +16,7 @@ export {
 	CUSTOM_PROVIDER_CATALOG_ENV,
 	DEFAULT_ANTHROPIC_BASE_URL,
 	DEFAULT_OPENAI_BASE_URL,
+	DEFAULT_PROVIDER_MODELS,
 	DEFAULT_OPENROUTER_ANTHROPIC_BASE_URL,
 	DEFAULT_OPENROUTER_BASE_URL,
 	MAX_MODEL_ID_LENGTH,
@@ -27,6 +28,7 @@ export {
 	parseCustomProvidersManifest,
 	providerRequiredConfigEnvs,
 	providerRequiredSecretEnvs,
+	resolveModelSpecifier,
 	serializeCustomProviderCatalog,
 	shouldBindCloudflareAiGateway,
 	usesLoopbackHttpBaseUrl,
@@ -37,6 +39,7 @@ export type {
 	ProviderCredentialCheck,
 	ProviderRuntimeConfig,
 	ProviderSpec,
+	WireFormat,
 } from "../Providers/Catalog.ts"
 export {
 	PROVIDER_API_KEY_ENV,
