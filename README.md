@@ -1,6 +1,6 @@
-# Agent harnesses for Cloudflare Workers
+# Harnesses
 
-Run coding agents with one session API for streaming replies, approving tools, and resuming turns after a restart.
+Run coding agents on Cloudflare Workers with one session API for streaming replies, approving tools, and resuming turns after a restart.
 
 | Harnesses                                   | Where they run                                              |
 | ------------------------------------------- | ----------------------------------------------------------- |
@@ -11,7 +11,7 @@ Run coding agents with one session API for streaming replies, approving tools, a
 ## Get started
 
 ```sh
-npm install @checkfu/cloudflare-harnesses effect@4.1.7
+npm install @checkfu/harnesses effect@4.1.7
 ```
 
 This install includes DeepSeek through the [`@checkfu/deepseek-durable-objects`](https://www.npmjs.com/package/@checkfu/deepseek-durable-objects) dependency.

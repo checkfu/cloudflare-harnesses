@@ -1,6 +1,6 @@
 {
-	"name": "@checkfu/cloudflare-harnesses",
-	"version": "0.0.15",
+	"name": "@checkfu/harnesses",
+	"version": "0.0.16",
 	"description": "Run Claude Code, Codex, OpenCode, DeepSeek, Pi, Antigravity, Grok Build, or your own agent harness on Cloudflare Workers with durable sessions.",
 	"license": "MIT",
 	"type": "module",
@@ -135,11 +135,11 @@
 	},
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/checkfu/cloudflare-harnesses.git"
+		"url": "git+https://github.com/checkfu/harnesses.git"
 	},
-	"homepage": "https://github.com/checkfu/cloudflare-harnesses#readme",
+	"homepage": "https://github.com/checkfu/harnesses#readme",
 	"bugs": {
-		"url": "https://github.com/checkfu/cloudflare-harnesses/issues"
+		"url": "https://github.com/checkfu/harnesses/issues"
 	},
 	"keywords": [
 		"agent harness",

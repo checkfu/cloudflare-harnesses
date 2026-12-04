@@ -75,10 +75,10 @@ jobs:
         working-directory: package
         run: |
           sha256sum --check SHA256SUMS
-          artifact=(checkfu-cloudflare-harnesses-*.tgz)
+          artifact=(checkfu-harnesses-*.tgz)
           [[ "${#artifact[@]}" == 1 ]]
           version="${GITHUB_REF_NAME#v}"
-          spec="@checkfu/cloudflare-harnesses@$version"
+          spec="@checkfu/harnesses@$version"
           expected="sha512-$(openssl dgst -sha512 -binary "${artifact[0]}" | openssl base64 -A)"
           if actual=$(npm view "$spec" dist.integrity); then
             if [[ "$actual" != "$expected" ]]; then

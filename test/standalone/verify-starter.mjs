@@ -30,7 +30,7 @@ export const verifyStarter = async ({ compatibilityDate, directory }) => {
 	let dispatched = 0
 	try {
 		const bundle = await rolldown({
-			input: "node_modules/@checkfu/cloudflare-harnesses/examples/custom-harness/worker.mjs",
+			input: "node_modules/@checkfu/harnesses/examples/custom-harness/worker.mjs",
 			plugins: [cloudflare({ compatibilityDate, compatibilityFlags: [] })],
 		})
 		try {

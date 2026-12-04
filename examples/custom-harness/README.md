@@ -6,8 +6,8 @@ In a new directory, install the package and copy the starter.
 
 ```sh
 npm init -y
-npm install @checkfu/cloudflare-harnesses effect@4.1.7
-cp node_modules/@checkfu/cloudflare-harnesses/examples/custom-harness/{worker.mjs,wrangler.jsonc} .
+npm install @checkfu/harnesses effect@4.1.7
+cp node_modules/@checkfu/harnesses/examples/custom-harness/{worker.mjs,wrangler.jsonc} .
 ```
 
 Set a private `HARNESS_TOKEN` and an OpenAI API key, then deploy.

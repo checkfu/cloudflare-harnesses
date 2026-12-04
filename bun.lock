@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@checkfu/cloudflare-harnesses",
+      "name": "@checkfu/harnesses",
       "dependencies": {
         "@checkfu/deepseek-durable-objects": "0.0.3",
         "@checkfu/integrations": "https://codeload.github.com/checkfu/integrations/tar.gz/c3fd381d831bcf8df1fe8ef2e5a8b1bb291f50c6",
