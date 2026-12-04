@@ -49,7 +49,7 @@ jobs:
             echo "The old global count unexpectedly passed."
             exit 1
           fi
-          rg 'expected 3 to be 2' "$RUNNER_TEMP/pi-scope-red.log"
+          grep -F 'expected 3 to be 2' "$RUNNER_TEMP/pi-scope-red.log"
           git restore apps/api/"$test_file"
           git apply ../.checkfu-validation/pi-request-scope-green.patch
           bun run --cwd apps/api test:workerd "${test_args[@]}" --outputFile.json="$RUNNER_TEMP/pi-scope-green.json"
