@@ -62,7 +62,7 @@ it("refuses a known tool name after credential archive until its original catalo
 	const [revoked] = await admit(2)
 	expect(revoked?.publicName).toBe("echo")
 	expect(revoked?.authorization).toEqual(available?.authorization)
-	expect(await revoked?.execute({}, new AbortController().signal)).toMatchObject({
+	expect(await revoked?.execute({}, new AbortController().signal)).toEqual({
 		ok: false,
 		message: MCP_CREDENTIAL_ENDED,
 	})
