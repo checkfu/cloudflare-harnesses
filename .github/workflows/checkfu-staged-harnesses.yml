@@ -1,0 +1,88 @@
+name: Verify Checkfu against the staged harness package
+
+
+on:
+  push:
+    branches: [verify/checkfu-v007-staged-harnesses]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  packages:
+    name: Qualify the installed clients
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    outputs:
+      integrity: ${{ steps.package.outputs.integrity }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - id: package
+        working-directory: checkfu
+        run: |
+          bun run release:build --qualify "$RUNNER_TEMP/candidate-packages"
+          printf 'integrity=sha512-%s\n' "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/candidate-packages/qualified.json" | openssl base64 -A)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
+        with:
+          name: candidate-packages
+          path: ${{ runner.temp }}/candidate-packages/
+          if-no-files-found: error
+
+  journeys:
+    name: Verify (${{ matrix.group }})
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.group == 'harnesses' && 55 || 40 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [harnesses, harness-automations, harness-connections, provider-turns]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.packages.outputs.artifact_id }}
+          path: ${{ runner.temp }}/candidate-packages
+          merge-multiple: true
+      - name: Run the registered journey
+        working-directory: checkfu
+        timeout-minutes: ${{ matrix.group == 'harnesses' && 42 || matrix.group == 'harness-automations' && 24 || (matrix.group == 'provider-turns' || matrix.group == 'coding-sdk-mcp' || matrix.group == 'harness-connections') && 16 || 10 }}
+        env:
+          VERIFY_GROUP: ${{ matrix.group }}
+          CHECKFU_LOG_DOCKER_READINESS: "1"
+          CHECKFU_RELEASE_CANDIDATES: ${{ runner.temp }}/candidate-packages/qualified.json
+          CHECKFU_RELEASE_CANDIDATES_INTEGRITY: ${{ needs.packages.outputs.integrity }}
+          CHECKFU_VERIFICATION_DIR: ${{ runner.temp }}/verification
+        run: bun run verify "$VERIFY_GROUP"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verification-${{ matrix.group }}
+          path: ${{ runner.temp }}/verification/
+          include-hidden-files: true
+
+  domain:
+    name: Check unified domain rules and replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - name: Run the locked domain checks
+        working-directory: checkfu
+        env:
+          CHECKFU_PROVE: "1"
+        run: |
+          bun x turbo run test --filter=@checkfu/domain -- test/Checkfu.verify.test.ts test/Checkfu.story.test.ts test/EnsureTurnStarted.test.ts
+          git diff --exit-code
