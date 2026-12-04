@@ -3,7 +3,7 @@ import { compile } from "@earendil-works/pi-schema"
 import { describe, expect, it } from "@effect/vitest"
 import type * as Schema from "effect/Schema"
 import { openApiAnswerOf, outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
-import { mcpExtension, mcpRegistry } from "../src/Pi/PiMcp.ts"
+import { mcpExtension, mcpRegistry, mcpSearchExtension } from "../src/Pi/PiMcp.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
 
 const binding = {
@@ -37,6 +37,46 @@ const offered = (
 	}
 	return { tool, sent }
 }
+
+it("loads the exact deferred alias and leaves an already offered result on the same page", async () => {
+	const name = "mcp__docs__search"
+	const connections = [{ name: "docs", status: "listed" }] as const
+	const tool = mcpSearchExtension({
+		tools: [{ name, description: "Search the documents." }],
+		connections,
+	}).tools?.[0]
+	expect(tool?.name).toBe("tool_search")
+	if (tool === undefined) {
+		throw new Error("Expected connector search.")
+	}
+	const args = { query: name }
+	const result = await tool.execute(
+		args,
+		{ agent: async () => ({ deferred: [{ name }] }) } as never,
+		{} as never,
+	)
+	expect(result).toMatchObject({
+		control: { addTools: [name] },
+		details: { loaded: [name] },
+		output: [
+			{
+				type: "text",
+				text: JSON.stringify({
+					items: [{ name, description: "Search the documents." }],
+					connections,
+					nextOffset: null,
+				}),
+			},
+		],
+	})
+	const repeated = await tool.execute(
+		args,
+		{ agent: async () => ({ deferred: [] }) } as never,
+		{} as never,
+	)
+	expect(repeated).toMatchObject({ output: result.output, details: { loaded: [] } })
+	expect(repeated).not.toHaveProperty("control")
+})
 
 describe("An MCP server's JSON Schema", () => {
 	it("is offered exactly as published: a `$ref` member of a literal value is data, and reaches the server unchanged", async () => {

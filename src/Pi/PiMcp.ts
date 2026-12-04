@@ -5,6 +5,13 @@ import { isJsonValue } from "@earendil-works/chord/json"
 import { renderToolSample } from "@earendil-works/pi-codemode/declarations"
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable"
 import * as Schema from "effect/Schema"
+import {
+	connectorSearchExtensionName,
+	connectorSearchTool,
+	parseConnectorSearch,
+	searchConnectors,
+} from "../Harness/ConnectorSearch.ts"
+import type { ConnectorCatalog } from "../Harness/ConnectorSearch.ts"
 import { prepareMcpToolResult } from "../Harness/McpToolResult.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import {
@@ -227,6 +234,32 @@ export interface McpResultWorkspace {
 		signal: AbortSignal | undefined,
 	) => Promise<boolean>
 }
+
+export const mcpSearchExtension = (catalog: ConnectorCatalog): Extension => ({
+	name: connectorSearchExtensionName,
+	tools: [
+		{
+			...connectorSearchTool,
+			callers: ["model"],
+			replay: "safe",
+			execute: async (args, api, context) => {
+				const input = parseConnectorSearch(args)
+				if (input === undefined) {
+					throw new Error("Provide a nonempty tool search query and valid page options.")
+				}
+				const result = searchConnectors(catalog, input)
+				const agent = await api.agent(context)
+				const deferred = new Set(agent.deferred.map(({ name }) => name))
+				const loaded = result.names.filter((name) => deferred.has(name))
+				return {
+					output: [{ type: "text", text: result.text }],
+					details: { loaded },
+					...(loaded.length === 0 ? {} : { control: { addTools: loaded } }),
+				}
+			},
+		},
+	],
+})
 
 export const mcpExtension = (
 	binding: McpServerBinding,

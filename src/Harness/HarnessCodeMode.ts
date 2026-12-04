@@ -13,6 +13,8 @@ import { SCRIPT_DEADLINE, SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
 import { scriptOutputSchema } from "../Pi/PiToolSchema.ts"
 import { toolParameters } from "../Workspace/Tools.ts"
 import type { WorkspaceTool, WorkspaceToolCall } from "../Workspace/Tools.ts"
+import { connectorSearchTool, parseConnectorSearch, searchConnectors } from "./ConnectorSearch.ts"
+import type { ConnectorCatalog } from "./ConnectorSearch.ts"
 import { modelToolText } from "./HarnessTools.ts"
 import type { HarnessToolDeclaration, HarnessToolHost } from "./HarnessTools.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
@@ -21,11 +23,6 @@ import type { makeHarnessToolActions } from "./ToolActions.ts"
 
 const Input = Schema.Struct({ code: Schema.String })
 const decodeInput = Schema.decodeUnknownOption(Input)
-const Search = Schema.Struct({
-	query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-	limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 }))),
-})
-const decodeSearch = Schema.decodeUnknownOption(Search)
 const isObject = Schema.is(Schema.JsonObject)
 const declaration: WorkspaceTool = {
 	name: "codemode",
@@ -38,19 +35,15 @@ const declaration: WorkspaceTool = {
 	parameters: toolParameters(Input),
 }
 
-const searchDeclaration: WorkspaceTool = {
-	name: "tool_search",
-	description: "Find an available MCP tool or OpenAPI operation by its name or purpose.",
-	parameters: toolParameters(Search),
-}
-
-type ScriptTools = ReadonlyArray<HarnessToolDeclaration>
 type Storage = WorkerObjectState["storage"]
 
 interface Config {
 	readonly host: HarnessToolHost & {
 		readonly listAutomaticallyAllowed: HarnessToolHost["list"]
-		readonly listConnectors: HarnessToolHost["list"]
+		readonly connectorCatalog: (
+			request: HarnessTurnRequest,
+			signal?: AbortSignal,
+		) => Promise<ConnectorCatalog>
 	}
 	readonly actions: Pick<ReturnType<typeof makeHarnessToolActions>, "invoke" | "ownsResumableCall">
 	readonly readRequest: (operationId: string) => HarnessTurnRequest | undefined
@@ -71,16 +64,6 @@ const describeTool = (tool: HarnessToolDeclaration) =>
 		},
 		{ inputMaxChars: 2000 },
 	)
-
-const searchTools = (available: ScriptTools, query: string, limit: number) => {
-	const words = query.trim().toLowerCase().split(/\s+/u)
-	return available
-		.filter(({ name, description }) => {
-			const text = `${name} ${description}`.toLowerCase()
-			return words.every((word) => text.includes(word))
-		})
-		.slice(0, limit)
-}
 
 const codeModule = (source: string) => `
 import { invoke } from "codemode:checkfu";
@@ -310,16 +293,14 @@ const executeSearch = async (
 	arguments_: WorkspaceToolCall["arguments"],
 	signal: AbortSignal,
 ) => {
-	const input = decodeSearch(arguments_)
-	if (Option.isNone(input) || input.value.query.trim() === "") {
-		return toolError("Provide a nonempty tool search query.")
+	const input = parseConnectorSearch(arguments_)
+	if (input === undefined) {
+		return toolError("Provide a nonempty tool search query and valid page options.")
 	}
-	const available = await host.listConnectors(request, signal)
+	const catalog = await host.connectorCatalog(request, signal)
 	signal.throwIfAborted()
-	const matches = searchTools(available, input.value.query, input.value.limit ?? 8)
-	const text =
-		matches.length === 0 ? "No matching tools found." : matches.map(describeTool).join("\n")
-	return { content: [{ type: "text" as const, text }], isError: false }
+	const result = searchConnectors(catalog, input)
+	return { content: [{ type: "text" as const, text: result.text }], isError: false }
 }
 
 export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
@@ -329,18 +310,18 @@ export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
 	return {
 		list: async (request, signal) => {
 			const available = await host.list(request, signal)
-			const connectors = await host.listConnectors(request, signal)
-			return connectors.length === 0
+			const { connections, tools } = await host.connectorCatalog(request, signal)
+			return connections.length === 0 && tools.length === 0
 				? [...available, declaration]
-				: [...available, declaration, searchDeclaration]
+				: [...available, declaration, connectorSearchTool]
 		},
 		call: (request, call, signal) => {
-			if (call.name === searchDeclaration.name) {
+			if (call.name === connectorSearchTool.name) {
 				return actions.invoke(
 					request,
 					call,
 					{
-						name: searchDeclaration.name,
+						name: connectorSearchTool.name,
 						server: "",
 						awaits: null,
 						execute: (arguments_, active) => executeSearch(host, request, arguments_, active),

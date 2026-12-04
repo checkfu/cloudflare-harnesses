@@ -1,0 +1,80 @@
+import { searchToolCatalog } from "@checkfu/integrations/tool-catalog"
+import type { ToolCatalogEntry } from "@checkfu/integrations/tool-catalog"
+import {
+	MAX_MCP_SERVER_NAME_LENGTH,
+	MAX_MCP_SERVERS,
+	MAX_OPENAPI_TOOLSETS,
+} from "@checkfu/sdk/Schemas"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
+import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
+import { truncateText } from "../Protocol/TextBounds.ts"
+import { toolParameters } from "../Workspace/Tools.ts"
+import type { WorkspaceTool } from "../Workspace/Tools.ts"
+
+const Search = Schema.Struct({
+	query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+	limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 }))),
+	offset: Schema.optionalKey(
+		Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+	),
+})
+const decodeSearch = Schema.decodeUnknownOption(Search)
+
+export const connectorSearchExtensionName = "tool-search"
+export const connectorSearchTool: WorkspaceTool = {
+	name: "tool_search",
+	description:
+		"Find an enabled MCP tool or OpenAPI operation by name or purpose. Read connector catalog status and pass nextOffset as offset for more matches.",
+	parameters: toolParameters(Search),
+}
+
+export interface ConnectorDiscovery {
+	readonly name: string
+	readonly status: "listed" | "empty" | "unavailable"
+}
+
+export interface ConnectorCatalog {
+	readonly tools: ReadonlyArray<ToolCatalogEntry>
+	readonly connections: ReadonlyArray<ConnectorDiscovery>
+}
+
+const encoder = new TextEncoder()
+
+export const parseConnectorSearch = (input: unknown) => {
+	const parsed = decodeSearch(input)
+	return Option.isNone(parsed) || parsed.value.query.trim() === "" ? undefined : parsed.value
+}
+
+export const searchConnectors = (
+	catalog: ConnectorCatalog,
+	{ query, limit = 8, offset = 0 }: typeof Search.Type,
+) => {
+	const page = searchToolCatalog(catalog.tools, query, { offset, limit })
+	const connections = catalog.connections
+		.slice(0, MAX_MCP_SERVERS + MAX_OPENAPI_TOOLSETS)
+		.map(({ name, status }) => ({ name: truncateText(name, MAX_MCP_SERVER_NAME_LENGTH), status }))
+	const items: Array<{ name: string; description: string }> = []
+	const result = {
+		items,
+		connections,
+		...(page.total === 0 ? { message: "No matching tools found." } : {}),
+		nextOffset: Number.MAX_SAFE_INTEGER as number | null,
+	}
+	let bytes = encoder.encode(JSON.stringify(result)).byteLength
+	for (const tool of page.items) {
+		const item = {
+			name: tool.name,
+			description: truncateText(tool.description?.trim() ?? "", 256),
+		}
+		const itemBytes = encoder.encode(JSON.stringify(item)).byteLength + (items.length === 0 ? 0 : 1)
+		if (bytes + itemBytes > MAX_TOOL_RESULT_TEXT_LENGTH) {
+			break
+		}
+		items.push(item)
+		bytes += itemBytes
+	}
+	const next = offset + items.length
+	result.nextOffset = next < page.total ? next : null
+	return { text: JSON.stringify(result), names: items.map(({ name }) => name) }
+}

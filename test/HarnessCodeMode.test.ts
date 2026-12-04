@@ -5,9 +5,11 @@ import { MAX_STORE_VALUE_CHARS } from "@earendil-works/pi-codemode/portable"
 import * as Schema from "effect/Schema"
 import { beforeEach, expect, it, vi } from "vitest"
 import { withHarnessCodeMode } from "../src/Harness/HarnessCodeMode.ts"
+import type { ConnectorDiscovery } from "../src/Harness/ConnectorSearch.ts"
 import type { HarnessToolDeclaration, HarnessToolOutcome } from "../src/Harness/HarnessTools.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
+import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../src/Protocol/SessionFields.ts"
 import { SCRIPT_LIMITS } from "../src/Workspace/CodeModeLimits.ts"
 
 type ScriptInput = {
@@ -184,6 +186,8 @@ const makeFixture = (
 		readonly allowed?: boolean
 		readonly data?: Map<string, unknown>
 		readonly declaration?: HarnessToolDeclaration
+		readonly connectors?: ReadonlyArray<HarnessToolDeclaration>
+		readonly connections?: ReadonlyArray<ConnectorDiscovery>
 		readonly beforePut?: (key: string, value: unknown) => void
 	} = {},
 ) => {
@@ -218,7 +222,10 @@ const makeFixture = (
 	const host = withHarnessCodeMode({
 		host: {
 			list,
-			listConnectors: list,
+			connectorCatalog: async () => ({
+				tools: options.connectors ?? [declared],
+				connections: options.connections ?? [],
+			}),
 			listAutomaticallyAllowed: async () => (options.allowed === false ? [] : [declared]),
 			call,
 		},
@@ -236,8 +243,101 @@ const makeFixture = (
 		code = "return await tools.report({})",
 		signal = new AbortController().signal,
 	) => host.call(request, { id, name: "codemode", arguments: { code } }, signal)
-	return { call, data, execute, run, writes }
+	return { call, data, execute, host, run, writes }
 }
+
+it("offers tool search when the admitted connector yields no tools", async () => {
+	const connections = [{ name: "reading", status: "unavailable" }] as const
+	const { host, call } = makeFixture(output("unused"), { connectors: [], connections })
+	const admitted: HarnessTurnRequest = {
+		...request,
+		mcp: {
+			servers: [
+				{
+					name: "reading",
+					url: "https://reading.example/mcp",
+					vault_id: null,
+					credential_id: null,
+				},
+			],
+			networking: null,
+		},
+	}
+	await expect(host.list(admitted)).resolves.toEqual(
+		expect.arrayContaining([expect.objectContaining({ name: "tool_search" })]),
+	)
+	await expect(
+		host.call(
+			admitted,
+			{ id: "search", name: "tool_search", arguments: { query: "reading" } },
+			new AbortController().signal,
+		),
+	).resolves.toMatchObject(
+		output(
+			JSON.stringify({
+				items: [],
+				connections,
+				message: "No matching tools found.",
+				nextOffset: null,
+			}),
+		),
+	)
+	expect(call).not.toHaveBeenCalled()
+})
+
+it("ranks exact callable names and pages whole summaries without invoking tools", async () => {
+	const connections = [
+		{ name: "reading", status: "listed" },
+		{ name: "empty", status: "empty" },
+		{ name: "offline", status: "unavailable" },
+	] as const
+	const exact = "mcp__reading__entry3"
+	const connectors = Array.from({ length: 32 }, (_, index) => ({
+		...report,
+		name: `mcp__reading__entry${index}`,
+		description: `Read ${exact} ${"📘".repeat(300)}`,
+	}))
+	const { host, call } = makeFixture(output("unused"), { connectors, connections })
+	const page = async (id: string, query: string, offset = 0) => {
+		const response = await host.call(
+			request,
+			{ id, name: "tool_search", arguments: { query, offset, limit: 32 } },
+			new AbortController().signal,
+		)
+		expect(response.kind).toBe("result")
+		if (response.kind !== "result" || response.result.content[0]?.type !== "text") {
+			throw new Error("Expected a text search result.")
+		}
+		const { text } = response.result.content[0]
+		expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(
+			MAX_TOOL_RESULT_TEXT_LENGTH,
+		)
+		return Schema.decodeUnknownSync(
+			Schema.fromJsonString(
+				Schema.Struct({
+					items: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
+					connections: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String })),
+					nextOffset: Schema.NullOr(Schema.Int),
+				}),
+			),
+		)(text)
+	}
+
+	const match = await page("exact", exact)
+	expect(match.items[0]?.name).toBe(exact)
+	const first = await page("first", "reading")
+	expect(first.connections).toEqual(connections)
+	expect(first.nextOffset).toBe(first.items.length)
+	if (first.nextOffset === null) {
+		throw new Error("Expected the response budget to require a second page.")
+	}
+	const second = await page("second", "reading", first.nextOffset)
+	expect([...first.items, ...second.items].map(({ name }) => name)).toEqual(
+		connectors.map(({ name }) => name),
+	)
+	expect(second.nextOffset).toBeNull()
+	expect(call).not.toHaveBeenCalled()
+})
 
 it("describes and returns the HTTP text fallback in a script", async () => {
 	const text = "HTTP 202\n\nQueued."
