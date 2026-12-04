@@ -122,6 +122,10 @@ export interface SessionVaults {
 	) => Promise<ApiAnswer | McpFailure>
 }
 
+/**
+ * Keep the authorization identity across automatic token refresh. Change it
+ * after replacement or reconnect, and validate the supplied identity at dispatch.
+ */
 export interface VaultMcpRemote {
 	readonly toolAuthorization?: (credentialId: string) => Promise<string | null>
 	readonly mcpList: (
