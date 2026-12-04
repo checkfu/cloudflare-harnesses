@@ -55,7 +55,7 @@ it("restores caption order for the same Responses tool call before invoking the 
 it("keeps previously formatted results and accepts the caller's payload replacement", async () => {
 	const changed = { ...report, output: [wireImage, { type: "input_text", text: "Other report." }] }
 	const supplied = { input: [changed] }
-	const next = vi.fn(async (_payload: unknown, _model: Model<"openai-responses">) => null)
+	const next = vi.fn(async (_payload: unknown) => null)
 	const hook = orderedResponsesToolContent(context, next)
 	expect(await hook?.(supplied, model)).toBeNull()
 	expect(next).toHaveBeenCalledExactlyOnceWith(supplied, model)
