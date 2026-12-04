@@ -48,6 +48,46 @@ it("returns a terminal refusal to the native SDK when a Session cannot spend", a
 	expect(fetchUpstream).not.toHaveBeenCalled()
 })
 
+it("settles one rejected provider credential without redispatching SDK retries", async () => {
+	const signal = AbortSignal.timeout(5000)
+	const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+	const rejectedCredential = vi.fn()
+	const dispatch = makeNativeDispatch("openrouter", {
+		session,
+		turn: 1,
+		model,
+		pricing,
+		active: () => true,
+		signal,
+		record,
+		checkpoint: async () => {},
+		observed: () => {},
+		rejectedCredential,
+	})
+	const fetchUpstream = vi.fn(async () =>
+		new Response("The provider's private credential diagnostics.", { status: 401 }),
+	)
+	const send = () => dispatch({ signal, fetchUpstream, stream: (body) => body })
+	const responses = [await send(), await send()]
+	expect(fetchUpstream).toHaveBeenCalledOnce()
+	for (const response of responses) {
+		expect(response.status).toBe(401)
+		expect(response.headers.get("x-should-retry")).toBe("false")
+		expect(await response.json()).toEqual({
+			type: "error",
+			error: {
+				type: "authentication_error",
+				message: "The model provider rejected the credential.",
+			},
+		})
+	}
+	expect(rejectedCredential).toHaveBeenCalledOnce()
+	expect(record.begin).toHaveBeenCalledOnce()
+	expect(record.settle).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ usage_known: false }),
+	)
+})
+
 it("settles Chat Completions usage from the trailer after the assistant stops", async () => {
 	const frames =
 		[
