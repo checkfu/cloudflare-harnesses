@@ -54,14 +54,18 @@ const BUSY: McpFailure = {
 	busy: true,
 }
 
+const requestRejectionCodes = new Set([-32700, -32600, -32601, -32602])
+
 const failedRequest = (error: McpClientError, attempted: boolean): McpFailure => {
 	const reason = error.reason
 	const result = { ok: false as const, tooLarge: reason._tag === "LimitError" }
-	// A matching RPC error or an explicit authorization refusal is a received answer.
+	// Parsing, request, method, and parameter errors reject the call before execution.
 	if (
 		!attempted ||
 		reason._tag === "ToolError" ||
-		(reason._tag === "ProtocolError" && reason.code !== undefined) ||
+		(reason._tag === "ProtocolError" &&
+			reason.code !== undefined &&
+			requestRejectionCodes.has(reason.code)) ||
 		(reason._tag === "HttpError" && (reason.status === 401 || reason.status === 403))
 	) {
 		return { ...result, message: describeMcpFailure(error) }

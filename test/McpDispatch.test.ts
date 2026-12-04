@@ -112,3 +112,37 @@ it("marks a deadline as unconfirmed only once the tool request reached fetch", a
 		await server.close()
 	}
 })
+
+it.each([
+	{ code: -32603, writes: true },
+	{ code: -32000, writes: true },
+	{ code: -32602, writes: false },
+])("records whether a protocol error with code $code rules out a write", async ({ code, writes }) => {
+	const { server, peer, notes } = await start()
+	try {
+		const caller = makeMcpCaller({
+			capacity: 1,
+			fetch: async (input, init) => {
+				if (!isToolCall(init)) {
+					return fetch(input, init)
+				}
+				if (writes) {
+					await (await fetch(input, init)).text()
+				}
+				const { id } = JSON.parse(String(init?.body))
+				return Response.json({
+					jsonrpc: "2.0",
+					id,
+					error: { code, message: "MCP fixture rejected the tool request." },
+				})
+			},
+		})
+		await expect(caller.list("notes", peer, scope())).resolves.toMatchObject({ ok: true })
+		const result = await caller.call("notes", peer, scope(), tool, {})
+		expect(notes).toEqual(writes ? ["test note"] : [])
+		expect(result.ok).toBe(false)
+		expect("unconfirmed" in result && result.unconfirmed === true).toBe(writes)
+	} finally {
+		await server.close()
+	}
+})
