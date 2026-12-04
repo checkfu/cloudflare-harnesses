@@ -1,0 +1,36 @@
+name: Verify a File origin linked to an Automation
+
+on:
+  push:
+    branches: [verify/checkfu-v006-file-origin]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  browser:
+    name: Verify File origin details in Chrome
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    env:
+      BUN_CONFIG_HTTP_IDLE_TIMEOUT: "30"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkfu-candidate
+      - name: Verify the linked Session transcript and turn activity
+        working-directory: checkfu
+        run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          export CHECKFU_REQUIRE_BROWSER=1
+          "$CHROME_PATH" --version
+          bun run --cwd apps/app build
+          bun run --cwd apps/app test test/browser-output-history.test.ts --tagsFilter browser-output-history --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/file-origin.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: file-origin
+          path: ${{ runner.temp }}/file-origin.json
+          if-no-files-found: warn
