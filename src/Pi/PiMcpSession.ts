@@ -183,7 +183,7 @@ export const vaultsOver = (
 		signal: AbortSignal | undefined,
 		decode: (answer: Schema.Json) => Option.Option<A>,
 		ask: (vault: VaultMcpRemote, callId: string) => Promise<Schema.Json>,
-		responseFailure?: McpFailure,
+		options?: { responseFailure?: McpFailure; markEndedCredential?: true },
 	): Promise<A | McpFailure> => {
 		const { promise: gaveUp, resolve } = Promise.withResolvers<McpFailure>()
 		let cancel: (() => void) | undefined
@@ -200,6 +200,7 @@ export const vaultsOver = (
 				return {
 					ok: false,
 					message: access === "empty" ? MCP_CREDENTIAL_EMPTY : MCP_CREDENTIAL_ENDED,
+					...(access === "ended" && options?.markEndedCredential ? { credentialEnded: true } : {}),
 				}
 			}
 			const vault = remote(vaultId)
@@ -209,7 +210,7 @@ export const vaultsOver = (
 			}
 			return Option.getOrElse(
 				decode(await ask(vault, callId)),
-				() => responseFailure ?? unreadable(),
+				() => options?.responseFailure ?? unreadable(),
 			)
 		}
 		if (signal?.aborted === true) {
@@ -217,7 +218,7 @@ export const vaultsOver = (
 		}
 		signal?.addEventListener("abort", giveUp, { once: true })
 		try {
-			return await Promise.race([perform().catch(() => responseFailure ?? unreached()), gaveUp])
+			return await Promise.race([perform().catch(() => options?.responseFailure ?? unreached()), gaveUp])
 		} finally {
 			signal?.removeEventListener("abort", giveUp)
 		}
@@ -242,15 +243,21 @@ export const vaultsOver = (
 			}
 		},
 		list: (vaultId, credentialId, url, limit, signal, expectedAuthorization) =>
-			asked(vaultId, credentialId, signal, decodeList, (vault, callId) =>
-				vault.mcpList(
-					credentialId,
-					sessionKey,
-					url,
-					limit,
-					callId,
-					...authorizationArgs(expectedAuthorization),
-				),
+			asked(
+				vaultId,
+				credentialId,
+				signal,
+				decodeList,
+				(vault, callId) =>
+					vault.mcpList(
+						credentialId,
+						sessionKey,
+						url,
+						limit,
+						callId,
+						...authorizationArgs(expectedAuthorization),
+					),
+				{ markEndedCredential: true },
 			),
 		call: (vaultId, credentialId, url, tool, args, signal, expectedAuthorization) =>
 			asked(vaultId, credentialId, signal, decodeCall, (vault, callId) =>
@@ -272,7 +279,7 @@ export const vaultsOver = (
 				decodeAnswer,
 				(vault, callId) =>
 					vault.apiCall(credentialId, request, callId, ...authorizationArgs(expectedAuthorization)),
-				uncertainApiAnswer(request.method, "The API response could not be read."),
+				{ responseFailure: uncertainApiAnswer(request.method, "The API response could not be read.") },
 			),
 	}
 }
@@ -407,23 +414,31 @@ export const makeSessionMcp = (options: {
 		}
 		const currentGeneration = typeof generation === "string" ? generation : undefined
 		const cached = catalogOf(binding)
-		if (
+		const fresh =
 			refused === undefined &&
-			currentGeneration !== undefined &&
-			cached?.generation === currentGeneration &&
-			cached.catalog.status === "listed" &&
+			cached?.catalog.status === "listed" &&
 			started < cached.checkedAt + MCP_DISCOVERY_RETRY_MS
-		) {
+		if (fresh && currentGeneration !== undefined && cached.generation === currentGeneration) {
 			kv.put(catalogKey(binding.name), encodeCatalog({ ...cached, turn }))
 			return
 		}
-		const outcome =
+		const outcome: McpListOutcome =
 			refused !== undefined
 				? { ok: false as const, message: refused }
 				: apiOf(binding) === undefined
 					? await listed(binding, turn, signal, currentGeneration)
 					: { ok: true as const, tools: [] }
 		if (!active()) {
+			return
+		}
+		// Retain names within the original catalog lifetime so the Vault can explain a known refusal.
+		if (
+			fresh &&
+			currentGeneration === undefined &&
+			!outcome.ok &&
+			outcome.credentialEnded === true
+		) {
+			kv.put(catalogKey(binding.name), encodeCatalog({ ...cached, turn }))
 			return
 		}
 		const kept = cacheableTools(outcome)

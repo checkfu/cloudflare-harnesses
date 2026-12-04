@@ -30,7 +30,10 @@ export type McpFailure = typeof McpFailure.Type
 
 export const McpListOutcome = Schema.Union([
 	Schema.Struct({ ok: Schema.Literal(true), tools: Schema.optionalKey(McpToolDescriptors) }),
-	McpFailure,
+	McpFailure.mapFields((fields) => ({
+		...fields,
+		credentialEnded: Schema.optionalKey(Schema.Literal(true)),
+	})),
 ])
 export type McpListOutcome = typeof McpListOutcome.Type
 
