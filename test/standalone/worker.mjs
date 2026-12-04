@@ -89,7 +89,9 @@ const sessionOptions = (state) => {
 	})
 	const createMcp = durableSessionMcp(
 		state.storage,
-		() => { throw new Error("This journey has no credentialed servers.") },
+		() => {
+			throw new Error("This journey has no credentialed servers.")
+		},
 		async () => "empty",
 	)
 	const common = { state, workspace, usage, createMcp }
@@ -106,6 +108,21 @@ const sessionOptions = (state) => {
 				}),
 				codeMode: () => {
 					throw new Error("This journey did not request Code Mode.")
+				},
+			}
+		case "deepseek-host":
+			return {
+				...common,
+				harness: "deepseek",
+				providerConfig: {
+					env: {},
+					managedProviderFetch: (provider) =>
+						provider === "deepseek"
+							? async (input, init) => {
+									const request = new Request(input, init)
+									return fetch(new Request("https://provider.invalid/v1/messages", request))
+								}
+							: undefined,
 				},
 			}
 		case "deepseek":
@@ -167,7 +184,7 @@ export class Session extends DurableObject {
 	}
 }
 
-const durableHarnesses = new Set(["pi", "deepseek", "opencode"])
+const durableHarnesses = new Set(["pi", "deepseek", "deepseek-host", "opencode"])
 
 /** @type {ExportedHandler<{ SESSIONS: DurableObjectNamespace<Session> }>} */
 export default {

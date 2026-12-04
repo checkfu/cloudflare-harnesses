@@ -170,9 +170,11 @@ export const makeAlternateSession = (
 					providerConfig.customProviders,
 				)
 				const modelFetch =
-					first.modelCredentialId === undefined || provider === undefined
+					provider === undefined
 						? undefined
-						: modelCredentials?.fetch(first.modelCredentialId, provider, () => true)
+						: first.modelCredentialId === undefined
+							? providerConfig.managedProviderFetch?.(provider)
+							: modelCredentials?.fetch(first.modelCredentialId, provider, () => true)
 				const managed = modelFetch !== undefined
 				const managedTransport = modelFetch === undefined ? {} : { modelFetch }
 				const harnessProviderConfig =

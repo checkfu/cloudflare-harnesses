@@ -38,7 +38,8 @@ type Pause = typeof HarnessPauseRow.Type
 const readPause = readHarnessRecord(HarnessPauseRow)
 const readOutcome = readHarnessRecord(HarnessSettledTurn)
 const readUsage = readHarnessRecord(ModelUsage)
-const readReported = readHarnessRecord(Schema.Array(Schema.String))
+export const ReportedTools = Schema.Array(Schema.String)
+const readReported = readHarnessRecord(ReportedTools)
 const ModelBinding = Schema.Struct({
 	provider: HarnessTurnRequest.fields.provider,
 	modelId: HarnessTurnRequest.fields.modelId,

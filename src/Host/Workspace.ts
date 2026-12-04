@@ -1,4 +1,4 @@
-export { SCRIPT_OUTPUT_DIRECTORY, SESSION_OUTPUTS_PATH } from "../Workspace/Paths.ts"
+export type { ScriptOutputLocation } from "../Pi/Codemode.ts"
 export {
 	REPLAY_SAFE_WORKSPACE_TOOLS,
 	WORKSPACE_EXTENSION,

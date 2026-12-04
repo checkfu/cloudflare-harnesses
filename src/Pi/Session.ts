@@ -25,6 +25,7 @@ import type { ProviderCredentialCheck } from "../Providers/Catalog.ts"
 import { piWorkspaceExtension } from "../Workspace/PiWorkspace.ts"
 import { MCP_TURN_KEY, PiAdmittedExecution } from "./Admission.ts"
 import { loadToolSurface, scriptOutputEnv, withScriptBounds } from "./Codemode.ts"
+import type { ScriptOutputLocation } from "./Codemode.ts"
 import type { ModelUsageRecorder } from "./ModelUsageCalls.ts"
 import { PI_HARNESS_SETTINGS } from "./PiContextBudget.ts"
 import { actionsExtension, customToolsExtension } from "./PiActions.ts"
@@ -73,6 +74,7 @@ export interface PiSessionOptions {
 	readonly providers: PiProviderRuntimeService
 	readonly workspace: (sessionId: string) => PiWorkspace
 	readonly workspacePrompt?: string
+	readonly scriptOutput?: ScriptOutputLocation
 	readonly codeMode: (sessionId: string) => CodemodeRemote
 	readonly usage: ModelUsageRecorder
 	readonly modelCredentials?: ProviderCredentials
@@ -327,7 +329,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 						settings: PI_HARNESS_SETTINGS,
 						env: () => {
 							const token = { turn: admittedTurn() }
-							return scriptOutputEnv((path, content, signal) => {
+							return scriptOutputEnv(options.scriptOutput, (path, content, signal) => {
 								const taskId = `script:${crypto.randomUUID()}` as const
 								return workspace.writeScriptOutput(token.turn, path, content, taskId, signal)
 							})
