@@ -13,5 +13,6 @@ export type {
 	McpExit,
 	McpToolDescriptor,
 } from "../Pi/PiMcpTypes.ts"
-export { durableSessionMcp, makeSessionMcp, vaultsOver } from "../Pi/PiMcpSession.ts"
+export { APPROVAL_AUTHORIZATION_CHANGED, ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
+export { McpCatalogEntry, durableSessionMcp, makeSessionMcp, vaultsOver } from "../Pi/PiMcpSession.ts"
 export type { SessionKv, SessionVaults, VaultMcpRemote } from "../Pi/PiMcpSession.ts"

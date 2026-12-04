@@ -21,7 +21,6 @@ import type { HarnessTurnOutcome, HarnessTurnRequest, McpTurn } from "../Harness
 import { decodeAgentTools } from "../Protocol/Connectors.ts"
 import type { AgentTool, CustomTool } from "../Protocol/Connectors.ts"
 import { Unattended } from "../Protocol/SessionFields.ts"
-import type { McpToolOf } from "../Protocol/ToolEventBounds.ts"
 import type { ProviderCredentialCheck } from "../Providers/Catalog.ts"
 import { piWorkspaceExtension } from "../Workspace/PiWorkspace.ts"
 import { MCP_TURN_KEY, PiAdmittedExecution } from "./Admission.ts"
@@ -64,7 +63,7 @@ export interface PiConnectorSession {
 	readonly discover: (turn: number, signal?: AbortSignal) => Promise<void>
 	readonly undiscovered: () => boolean
 	readonly extensions: (workspace?: McpResultWorkspace) => ReadonlyArray<Extension>
-	readonly toolOf: McpToolOf
+	readonly toolOf: Parameters<typeof actionsExtension>[0]
 }
 
 type SessionMcp = PiConnectorSession
