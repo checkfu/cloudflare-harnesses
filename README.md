@@ -22,7 +22,7 @@ Use `/alchemy` with Alchemy or `/workerd` with Rolldown. Import turn schemas fro
 
 For container harnesses, build `container/Dockerfile` from the installed package. Import `makeNativeContainer` from `/native-container` to wire the private relay.
 
-To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. [Example handler](test/standalone/worker.mjs)
+To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. [Deploy the starter](examples/custom-harness)
 
 ## Run checks
 

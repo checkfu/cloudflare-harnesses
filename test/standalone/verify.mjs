@@ -9,6 +9,7 @@ import { harnessWorkerdPlugins } from "@checkfu/cloudflare-harnesses/workerd"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
 import { modelResponse } from "./messages.mjs"
+import { verifyStarter } from "./verify-starter.mjs"
 
 assert.equal(hostTurnRequest, HarnessTurnRequest)
 assert.deepEqual(HARNESS_IDS, [
@@ -176,6 +177,8 @@ try {
 	await worker?.dispose()
 	await rm(directory, { recursive: true, force: true })
 }
+await verifyStarter({ compatibilityDate, directory: await mkdtemp(join(tmpdir(), "cloudflare-harness-starter-")) })
+
 process.stdout.write(
-	"Installed tarball passed BYOH restart and replay and metered Pi, DeepSeek, and OpenCode turns.\n",
+	"Installed tarball passed the BYOH starter, BYOH restart and replay, and metered Pi, DeepSeek, and OpenCode turns.\n",
 )
