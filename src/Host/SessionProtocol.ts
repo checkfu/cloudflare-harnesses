@@ -23,6 +23,7 @@ export { PublishedTurn } from "../Protocol/PublishedTurn.ts"
 export {
 	ActionInput,
 	MAX_ACTION_INPUT_JSON_LENGTH,
+	MAX_MESSAGE_TEXT_LENGTH,
 	MAX_TOOL_INPUT_JSON_LENGTH,
 	MAX_TOOL_RESULT_TEXT_LENGTH,
 	MAX_TURN_TOOL_TEXT_LENGTH,

@@ -153,6 +153,7 @@
 	],
 	"files": [
 		"dist",
+		"examples/custom-harness",
 		"Providers.md",
 		".dockerignore",
 		"container/Dockerfile",
