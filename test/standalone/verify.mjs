@@ -83,6 +83,7 @@ const turn = {
 	turn: 1,
 	provider: "custom",
 	modelId: "weather",
+	effort: "low",
 	system: null,
 	text: "Get the weather in Vancouver.",
 	unpublishedOperationIds: [],

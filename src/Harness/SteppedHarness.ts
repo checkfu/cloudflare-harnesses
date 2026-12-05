@@ -1,5 +1,6 @@
 import { canonicalSessionOf } from "./RuntimeConversation.ts"
 import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
+import type { CustomHarnessRequest, CustomHarnessToolResult } from "../Protocol/CustomHarness.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import * as Schema from "effect/Schema"
@@ -23,28 +24,8 @@ export interface ToolCall {
 	readonly arguments: Schema.JsonObject
 }
 
-export interface StepToolResult extends Omit<ToolCall, "type"> {
-	readonly text: string
-	readonly is_error: boolean
-	readonly truncated?: true
-}
-
-export interface StepRequest {
-	readonly session_id: string
-	readonly operation_id: string
-	readonly step: number
-	readonly model: string
-	readonly system: string | null
-	readonly system_context?: string
-	readonly input: string
-	readonly history: ReadonlyArray<{ readonly user: string; readonly assistant: string }>
-	readonly tools: ReadonlyArray<{
-		readonly name: string
-		readonly description: string
-		readonly parameters: Schema.JsonObject
-	}>
-	readonly tool_results: ReadonlyArray<StepToolResult>
-}
+export type StepToolResult = CustomHarnessToolResult
+export type StepRequest = Omit<CustomHarnessRequest, "version">
 
 export type StepOutcome = ToolCall | HarnessTurnOutcome
 
@@ -205,6 +186,7 @@ export const openSteppedHarness = (
 							session_id: sessionId,
 							operation_id: request.operationId,
 							model: first.modelId,
+							...(request.effort === undefined ? {} : { effort: request.effort }),
 							system: first.system,
 							...(request.systemContext === undefined
 								? {}

@@ -1,3 +1,4 @@
+import { clampThinkingLevel } from "@earendil-works/pi-ai/models"
 import { decodeAgentTools } from "../Protocol/Connectors.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type { ProviderRuntimeConfig } from "../Providers/Catalog.ts"
@@ -61,10 +62,16 @@ export const withCustomModelTool = (options: {
 			(model) => modelPriceEvidence(config, model),
 			receipts,
 		)
+		const reasoning =
+			request.effort === undefined ? undefined : clampThinkingLevel(model, request.effort)
 		const response = await recorded.completeSimple(
 			model,
 			{ messages: [{ role: "user", content: input.value.prompt, timestamp: Date.now() }] },
-			{ signal: AbortSignal.any([active, AbortSignal.timeout(60_000)]), maxTokens: 1024 },
+			{
+				signal: AbortSignal.any([active, AbortSignal.timeout(60_000)]),
+				maxTokens: 1024,
+				...(reasoning === undefined || reasoning === "off" ? {} : { reasoning }),
+			},
 		)
 		if (response.stopReason !== "stop" && response.stopReason !== "length") {
 			return toolError("The selected model did not complete the request.")
