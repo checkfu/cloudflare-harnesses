@@ -168,7 +168,6 @@
 		"container/src",
 		"src/Protocol/Limits.ts",
 		"src/Protocol/Native.ts",
-		"src/Protocol/CanonicalJson.ts",
 		"src/Protocol/CustomHarness.ts",
 		"src/Protocol/Network.ts",
 		"src/Protocol/TextBounds.ts"

@@ -131,3 +131,29 @@ it.effect(
 			expect(yield* rejects(shape, { ...stored, fork: "initial" })).toBe(true)
 		}),
 )
+
+it.each(["pcrd_00000000000000000000000000000001", "provider-key/organization-7"])(
+	"tracks retained alternate harness credentials for %s",
+	(modelCredentialId) => {
+		const binding = { provider: "deepseek", modelId: "deepseek-v4.1-flash", modelCredentialId }
+		const turn = {
+			...binding,
+			harness: "deepseek",
+			operationId: "turn:1",
+			turn: 1,
+			system: null,
+			text: "Continue the saved turn.",
+			unpublishedOperationIds: [],
+		}
+		for (const [name, value] of [
+			["model-binding", binding],
+			["turn-request", turn],
+		] as const) {
+			const shape = harnessStorageManifest.find(({ id }) => id === `harness-record:${name}`)
+			if (shape === undefined) throw new Error(`Missing persisted ${name} schema`)
+			const decode = Schema.decodeUnknownSync(shape.schema)
+			expect(decode(value)).toEqual(value)
+			expect(() => decode({ ...value, modelCredentialId: "" })).toThrow()
+		}
+	},
+)

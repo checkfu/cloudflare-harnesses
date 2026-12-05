@@ -446,7 +446,7 @@ it("replays only the original Claude tool receipt and never dispatches a tool or
 	const retained = {
 		id: "toolu_a",
 		name: tool.name,
-		arguments: { order: "42" },
+		arguments: { order: "42", filter: { view: "full", count: 2 }, stages: ["queued", "done"] },
 		text: "Unavailable.",
 		isError: true,
 	} as const
@@ -534,14 +534,22 @@ it("replays only the original Claude tool receipt and never dispatches a tool or
 	expect((await call(first.token)).status).toBe(404)
 	for (const wrong of [
 		{ ...params, name: "different" },
-		{ ...params, arguments: { order: "43" } },
+		{ ...params, arguments: { ...params.arguments, order: "43" } },
+		{ ...params, arguments: { ...params.arguments, stages: ["done", "queued"] } },
 		{ ...params, _meta: { "claudecode/toolUseId": "toolu_b" } },
 	]) {
 		expect(await (await call(continuing.token, wrong)).json()).toEqual(refused)
 	}
 	const result = { content, isError: true }
 	expect(await (await call(continuing.token)).json()).toEqual({ id: 1, jsonrpc: "2.0", result })
-	expect(await (await call(continuing.token)).json()).toEqual({ id: 1, jsonrpc: "2.0", result })
+	expect(
+		await (
+			await call(continuing.token, {
+				...params,
+				arguments: { stages: ["queued", "done"], filter: { count: 2, view: "full" }, order: "42" },
+			})
+		).json(),
+	).toEqual({ id: 1, jsonrpc: "2.0", result })
 	const waiting = Promise.withResolvers<void>()
 	const finish = Promise.withResolvers<void>()
 	const inFlight = relay.fetch(
