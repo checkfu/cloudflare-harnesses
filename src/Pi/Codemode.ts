@@ -304,6 +304,7 @@ export const scriptOutputEnv = (
 	appendFile: refused,
 	truncateFile: refused,
 	flushFile: refused,
+	flushDir: refused,
 	renameFile: refused,
 	fileInfo: refused,
 	listDir: refused,

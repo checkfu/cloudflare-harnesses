@@ -656,7 +656,7 @@ describe("harness providers catalog & registry", () => {
 		assertNonChatParity("openai", OPENAI_MODELS, [OPENAI_IMAGE_MODELS, OPENAI_CLASSIFIER_MODELS], {
 			openRouterPrefix: "openai/",
 		})
-		expect(getKnownNonChatModelIds("openai")?.has("gpt-image-1")).toBe(true)
+		expect(getKnownNonChatModelIds("openai")?.has("gpt-image-2")).toBe(true)
 		assertNonChatParity(
 			"anthropic",
 			ANTHROPIC_MODELS,
@@ -699,23 +699,23 @@ describe("harness providers catalog & registry", () => {
 			modelId: "anthropic/claude-sonnet-5.5",
 			cataloged: true,
 		})
-		expect(resolveModelSpecifier("openrouter/google/gemini-2.5-pro")).toEqual({
+		expect(resolveModelSpecifier("openrouter/google/gemini-3.1-pro-preview")).toEqual({
 			provider: "openrouter",
-			modelId: "google/gemini-2.5-pro",
+			modelId: "google/gemini-3.1-pro-preview",
 			cataloged: true,
 		})
 		// Unlisted OpenRouter :variant suffixes inherit base capabilities while reporting cataloged: false.
-		expect(getOpenRouterCatalogEntry("google/gemini-2.5-pro:nitro")).toBeUndefined()
-		expect(resolveModelSpecifier("openrouter/google/gemini-2.5-pro:nitro")).toEqual({
+		expect(getOpenRouterCatalogEntry("google/gemini-3.1-pro-preview:nitro")).toBeUndefined()
+		expect(resolveModelSpecifier("openrouter/google/gemini-3.1-pro-preview:nitro")).toEqual({
 			provider: "openrouter",
-			modelId: "google/gemini-2.5-pro:nitro",
+			modelId: "google/gemini-3.1-pro-preview:nitro",
 			cataloged: false,
 		})
 		expect(
-			resolveModelSpecifier("cloudflare-ai-gateway/openrouter/google/gemini-2.5-pro:nitro"),
+			resolveModelSpecifier("cloudflare-ai-gateway/openrouter/google/gemini-3.1-pro-preview:nitro"),
 		).toEqual({
 			provider: "cloudflare-ai-gateway",
-			modelId: "openrouter/google/gemini-2.5-pro:nitro",
+			modelId: "openrouter/google/gemini-3.1-pro-preview:nitro",
 			cataloged: false,
 		})
 		expect(resolveModelSpecifier("openrouter/openai/computer-use-preview")).toBeNull()
@@ -882,10 +882,10 @@ describe("harness providers catalog & registry", () => {
 		expect(
 			resolveModelSpecifier("cloudflare-ai-gateway/openrouter/black-forest-labs/flux.2-pro"),
 		).toBeNull()
-		expect(resolveModelSpecifier("cloudflare-ai-gateway/openrouter/google/gemini-2.5-pro")).toEqual(
+		expect(resolveModelSpecifier("cloudflare-ai-gateway/openrouter/google/gemini-3.1-pro-preview")).toEqual(
 			{
 				provider: "cloudflare-ai-gateway",
-				modelId: "openrouter/google/gemini-2.5-pro",
+				modelId: "openrouter/google/gemini-3.1-pro-preview",
 				cataloged: true,
 			},
 		)
@@ -1307,9 +1307,9 @@ describe("harness providers runtime & wire-format hardening", () => {
 			baseUrl: "https://openrouter.ai/api/v1",
 			compat: { thinkingFormat: "openrouter", cacheControlFormat: "anthropic" },
 		})
-		const gemini = models.getModel("openrouter", "google/gemini-2.5-pro")
+		const gemini = models.getModel("openrouter", "google/gemini-3.1-pro-preview")
 		expect(gemini).toMatchObject({
-			id: "google/gemini-2.5-pro",
+			id: "google/gemini-3.1-pro-preview",
 			provider: "openrouter",
 			api: "openai-completions",
 			baseUrl: "https://openrouter.ai/api/v1",
@@ -1337,7 +1337,7 @@ describe("harness providers runtime & wire-format hardening", () => {
 				id: "chatcmpl_or",
 				object: "chat.completion.chunk",
 				created: 1,
-				model: "google/gemini-2.5-pro",
+				model: "google/gemini-3.1-pro-preview",
 				choices: [
 					{
 						index: 0,
@@ -1350,7 +1350,7 @@ describe("harness providers runtime & wire-format hardening", () => {
 				id: "chatcmpl_or",
 				object: "chat.completion.chunk",
 				created: 1,
-				model: "google/gemini-2.5-pro",
+				model: "google/gemini-3.1-pro-preview",
 				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
 			})}\n\n`,
 			"data: [DONE]\n\n",
@@ -1379,7 +1379,7 @@ describe("harness providers runtime & wire-format hardening", () => {
 		)
 		expect(result.stopReason).toBe("stop")
 		expect(result.content).toEqual([{ type: "text", text: "Hello from OpenRouter" }])
-		// google/gemini-2.5-pro sets thinkingLevelMap.off = null, so default turns must NOT
+		// google/gemini-3.1-pro-preview sets thinkingLevelMap.off = null, so default turns must NOT
 		// send `reasoning: { effort: "none" }`.
 		expect(seenRequests).toEqual([
 			{
@@ -1391,7 +1391,7 @@ describe("harness providers runtime & wire-format hardening", () => {
 		// Listing methods expose eligible indexed OpenRouter models filtered by minContextWindow.
 		const availableOpenRouterIds = (await models.getAvailable("openrouter")).map((m) => m.id)
 		expect(availableOpenRouterIds).toContain("anthropic/claude-sonnet-5.5")
-		expect(availableOpenRouterIds).toContain("google/gemini-2.5-pro")
+		expect(availableOpenRouterIds).toContain("google/gemini-3.1-pro-preview")
 		expect(availableOpenRouterIds).not.toContain("qwen/qwen3-14b")
 
 		// OpenRouter wire guards pin both anthropic-messages and openai-completions streams to
@@ -1405,7 +1405,7 @@ describe("harness providers runtime & wire-format hardening", () => {
 			"openrouter",
 			"anthropic/claude-sonnet-5.5",
 		)!
-		const retainedLocalOrGemini = localOrModels.getModel("openrouter", "google/gemini-2.5-pro")!
+		const retainedLocalOrGemini = localOrModels.getModel("openrouter", "google/gemini-3.1-pro-preview")!
 		let openRouterLeakedFetches = 0
 		const leakCountingFetch: typeof fetch = async () => {
 			openRouterLeakedFetches += 1
@@ -1762,9 +1762,9 @@ describe("harness providers runtime & wire-format hardening", () => {
 			httpsModels.getModel("cloudflare-ai-gateway", "openrouter/qwen/qwen3-14b:free"),
 		).toBeUndefined()
 		expect(
-			httpsModels.getModel("cloudflare-ai-gateway", "openrouter/google/gemini-2.5-pro"),
+			httpsModels.getModel("cloudflare-ai-gateway", "openrouter/google/gemini-3.1-pro-preview"),
 		).toMatchObject({
-			id: "openrouter/google/gemini-2.5-pro",
+			id: "openrouter/google/gemini-3.1-pro-preview",
 			api: "openai-completions",
 			baseUrl: "https://gateway.ai.cloudflare.com/v1/acct-123/gw-main/compat",
 			contextWindow: 1_048_576,
@@ -3019,18 +3019,18 @@ describe("harness providers runtime & wire-format hardening", () => {
 
 		// Unlisted OpenRouter :free variants zero out paid base-model pricing (including tiers)
 		// while preserving base capabilities across both direct OpenRouter and Gateway /compat.
-		expect(getOpenRouterCatalogEntry("google/gemini-2.5-pro:free")).toBeUndefined()
-		const paidGemini = workersFallbackDefault.getModel("openrouter", "google/gemini-2.5-pro")
-		const freeGemini = workersFallbackDefault.getModel("openrouter", "google/gemini-2.5-pro:free")
-		const nitroGemini = workersFallbackDefault.getModel("openrouter", "google/gemini-2.5-pro:nitro")
+		expect(getOpenRouterCatalogEntry("google/gemini-3.1-pro-preview:free")).toBeUndefined()
+		const paidGemini = workersFallbackDefault.getModel("openrouter", "google/gemini-3.1-pro-preview")
+		const freeGemini = workersFallbackDefault.getModel("openrouter", "google/gemini-3.1-pro-preview:free")
+		const nitroGemini = workersFallbackDefault.getModel("openrouter", "google/gemini-3.1-pro-preview:nitro")
 		const gwFreeGemini = workersFallbackDefault.getModel(
 			"cloudflare-ai-gateway",
-			"openrouter/google/gemini-2.5-pro:free",
+			"openrouter/google/gemini-3.1-pro-preview:free",
 		)
 		expect(paidGemini?.cost.input).toBeGreaterThan(0)
 		expect(nitroGemini?.cost.input).toBe(paidGemini?.cost.input)
 		expect(freeGemini).toMatchObject({
-			id: "google/gemini-2.5-pro:free",
+			id: "google/gemini-3.1-pro-preview:free",
 			contextWindow: paidGemini?.contextWindow,
 			maxTokens: paidGemini?.maxTokens,
 			reasoning: paidGemini?.reasoning,
@@ -3039,7 +3039,7 @@ describe("harness providers runtime & wire-format hardening", () => {
 		})
 		expect(freeGemini?.cost.tiers).toBeUndefined()
 		expect(gwFreeGemini).toMatchObject({
-			id: "openrouter/google/gemini-2.5-pro:free",
+			id: "openrouter/google/gemini-3.1-pro-preview:free",
 			contextWindow: paidGemini?.contextWindow,
 			maxTokens: paidGemini?.maxTokens,
 			reasoning: paidGemini?.reasoning,
