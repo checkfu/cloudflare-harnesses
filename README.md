@@ -16,7 +16,7 @@ npm install @checkfu/harnesses effect@4.1.7
 
 This install includes DeepSeek through the [`@checkfu/deepseek-durable-objects`](https://www.npmjs.com/package/@checkfu/deepseek-durable-objects) dependency.
 
-Enable `nodejs_compat`. Run `makeHarnessSession` inside a SQLite Durable Object and forward its alarm to the session. Your app supplies credentials, workspace access, and tools. [Working example](test/standalone/worker.mjs) · [Model providers](Providers.md)
+Enable `nodejs_compat`. Run `makeHarnessSession` inside a SQLite Durable Object and forward its alarm to the session. Your app supplies credentials, workspace access, and tools. [Run the session starter](examples/session-worker) · [Model providers](Providers.md)
 
 Use `/alchemy` with Alchemy or `/workerd` with Rolldown. Import turn schemas from `/session-protocol` and model selection helpers from `/providers`.
 
