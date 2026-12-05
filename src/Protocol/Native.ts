@@ -68,6 +68,7 @@ export const NativeToolResult = Schema.Struct({
 const NativeStepFields = {
 	turn: Schema.Int.check(Schema.isGreaterThan(0)),
 	model: NonEmpty,
+	effort: Schema.optionalKey(AgentEffort),
 	instructions: Schema.String,
 	input: Schema.String,
 	relayToken: NonEmpty,
@@ -92,12 +93,10 @@ export const NativeStepRequest = Schema.Union([
 	Schema.Struct({
 		...NativeStepFields,
 		harness: Schema.Literal("codex"),
-		effort: Schema.optionalKey(AgentEffort),
 	}),
 	Schema.Struct({
 		...NativeStepFields,
 		harness: Schema.Literal("claude-code"),
-		effort: Schema.optionalKey(AgentEffort),
 		nativeSession: Schema.String.check(Schema.isUUID()),
 	}),
 ])

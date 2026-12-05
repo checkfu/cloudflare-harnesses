@@ -100,7 +100,9 @@ export const openNativeHarness = (options: {
 				await options.relay.recoverUsage()
 				signal.throwIfAborted()
 				const effort =
-					options.harness === "codex" || options.harness === "claude-code" ? turn.effort : undefined
+					options.binding.format !== "chat-completions" || options.binding.provider === "openrouter"
+						? turn.effort
+						: undefined
 				const common = {
 					turn: turn.turn,
 					...(effort === undefined ? {} : { effort }),

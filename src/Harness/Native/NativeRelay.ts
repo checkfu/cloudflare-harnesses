@@ -246,7 +246,12 @@ export const makeNativeRelay = (options: {
 			}
 			const fetchModel =
 				lease.binding.format === "chat-completions"
-					? makeNativeChat(lease.binding, scope, lease.step.harness === "grok-build")
+					? makeNativeChat(
+							lease.binding,
+							scope,
+							lease.step.harness === "grok-build",
+							lease.step.effort,
+						)
 					: makeNativeModel(lease.binding, scope)
 			const current = {
 				...lease,
