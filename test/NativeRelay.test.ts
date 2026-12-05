@@ -92,13 +92,15 @@ it.each([
 			endings[ending]
 		const model = "fixture/model"
 		const fetchUpstream = vi.fn(
-			async () => new Response(wire, { headers: { "content-type": "text/event-stream" } }),
+			async (_request: RequestInfo | URL, _init?: RequestInit) =>
+				new Response(wire, { headers: { "content-type": "text/event-stream" } }),
 		)
 		const lease = relay.open({
 			step: {
 				harness: "grok-build",
 				turn: 1,
 				model,
+				...(ending === "marker" ? { effort: "low" as const } : {}),
 				instructions: "",
 				input: "Reply.",
 				history: [],
@@ -127,6 +129,7 @@ it.each([
 					body: JSON.stringify({
 						model,
 						messages: [{ role: "user", content: "Reply." }],
+						reasoning: { effort: "max" },
 						stream: true,
 					}),
 				}),
@@ -134,6 +137,11 @@ it.each([
 		try {
 			const result = await attempt()
 			expect(result.status).toBe(200)
+			const body = fetchUpstream.mock.calls[0]?.[1]?.body
+			assert(typeof body === "string")
+			expect(JSON.parse(body).reasoning).toEqual(
+				ending === "marker" ? { effort: "low" } : undefined,
+			)
 			if (ending === "partial frame") {
 				await expect(result.text()).rejects.toThrow("partial stream frame")
 			} else {

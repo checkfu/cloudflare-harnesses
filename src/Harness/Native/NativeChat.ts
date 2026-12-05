@@ -1,3 +1,4 @@
+import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import * as Schema from "effect/Schema"
 import { meteredModelStream } from "../ProviderModelUsage.ts"
@@ -110,6 +111,7 @@ export const makeNativeChat = (
 	binding: NativeChatBinding,
 	scope: NativeModelScope,
 	grokBuild: boolean,
+	effort?: AgentEffort,
 ) => {
 	const dispatch = makeNativeDispatch(binding.provider, scope)
 	return async (request: Request): Promise<Response> => {
@@ -144,6 +146,9 @@ export const makeNativeChat = (
 			messages: withToolContent(messages, scope.toolContent),
 			stream: true,
 			stream_options: { include_usage: true },
+			...(binding.provider === "openrouter" && effort !== undefined
+				? { reasoning: { effort } }
+				: {}),
 			...(max_completion_tokens === undefined ? {} : { max_completion_tokens }),
 			...(allowedTools === undefined || allowedTools.length === 0
 				? {}
