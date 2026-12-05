@@ -12,6 +12,8 @@
 
 import type { WireFormat } from "./Types.ts"
 
+export const PI_CATALOG_SOURCE = "@earendil-works/pi-ai@1.7.0"
+
 export interface CatalogIndexEntry {
 	readonly id: string
 	readonly api: WireFormat

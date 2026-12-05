@@ -1,6 +1,6 @@
 import type { Api, Model } from "@earendil-works/pi-ai"
 import { getIndexedCost } from "./CatalogCapabilities.ts"
-import { getOpenRouterCatalogEntry } from "./CatalogIndex.ts"
+import { getOpenRouterCatalogEntry, PI_CATALOG_SOURCE } from "./CatalogIndex.ts"
 import { isFreeVariantId, resolveProviderModelPlan } from "./ModelResolution.ts"
 import { allProviders } from "./Providers.ts"
 import type { ProviderRuntimeConfig } from "./Types.ts"
@@ -39,7 +39,7 @@ export const modelPriceEvidence = (
 			: undefined
 	return {
 		type: "catalog",
-		source: "@earendil-works/pi-ai@1.7.0",
+		source: PI_CATALOG_SOURCE,
 		explicitlyFree:
 			cost !== undefined &&
 			zeroTokenRates(cost) &&
