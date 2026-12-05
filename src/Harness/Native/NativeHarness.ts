@@ -99,10 +99,7 @@ export const openNativeHarness = (options: {
 			exchange: async (prompt, turn, signal, segment) => {
 				await options.relay.recoverUsage()
 				signal.throwIfAborted()
-				const effort =
-					options.binding.format !== "chat-completions" || options.binding.provider === "openrouter"
-						? turn.effort
-						: undefined
+				const effort = turn.effort
 				const common = {
 					turn: turn.turn,
 					...(effort === undefined ? {} : { effort }),
