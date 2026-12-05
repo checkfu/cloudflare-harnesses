@@ -162,6 +162,7 @@
 	"files": [
 		"dist",
 		"examples/custom-harness",
+		"examples/session-worker",
 		"Providers.md",
 		".dockerignore",
 		"container/Dockerfile",

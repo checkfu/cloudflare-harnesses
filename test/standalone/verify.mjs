@@ -13,6 +13,7 @@ import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
 import { modelResponse, piPausePrompt } from "./messages.mjs"
 import { verifyStarter } from "./verify-starter.mjs"
+import { verifySessionWorker } from "./verify-session-worker.mjs"
 import { verifyOpenCodeReceipt } from "./verify-opencode-receipt.mjs"
 
 assert.equal(hostTurnRequest, HarnessTurnRequest)
@@ -304,6 +305,8 @@ await verifyStarter({
 	directory: await mkdtemp(join(tmpdir(), "cloudflare-harness-starter-")),
 })
 
+await verifySessionWorker()
+
 process.stdout.write(
-	"Installed tarball passed the BYOH starter, BYOH restart and replay, and metered Pi, DeepSeek, and OpenCode turns.\n",
+	"Installed tarball passed both starters, BYOH restart and replay, and metered Pi, DeepSeek, and OpenCode turns.\n",
 )
