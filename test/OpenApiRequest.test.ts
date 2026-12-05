@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import { describe, expect, it } from "vitest"
 import { buildRequest } from "../src/OpenApi/OpenApiRequest.ts"
+import { publicDocumentHost } from "../src/OpenApi/OpenApiUrl.ts"
 
 const base = "https://api.example.com/v1"
 const text = { type: "string" }
@@ -31,6 +32,27 @@ const search = (
 		properties: { query: { type: "object", properties } },
 		$defs,
 	},
+})
+
+describe("OpenAPI addresses", () => {
+	it.each([
+		"https://api.example.com/v1?",
+		"https://api.example.com/v1#",
+		"https://127.0.0.1/v1",
+	])("refuses a base URL outside the SDK contract: %s", async (url) => {
+		const result = await Effect.runPromise(Effect.result(buildRequest(search({}), {}, url)))
+		expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "invalid_base_url" } })
+	})
+
+	it("accepts a public IP for an operation and requires a named host for document import", async () => {
+		const url = "https://1.1.1.1/v1"
+		const result = await Effect.runPromise(buildRequest(search({}), {}, url))
+		expect(result.url).toBe(`${url}/search`)
+		expect(publicDocumentHost(url)).toBe(false)
+		expect(publicDocumentHost("https://metadata.azure.com./v1")).toBe(false)
+		expect(publicDocumentHost("https://printer.local/v1")).toBe(false)
+		expect(publicDocumentHost("https://api.example.com.:8443/v1?query=value")).toBe(true)
+	})
 })
 
 describe("OpenAPI query fields", () => {

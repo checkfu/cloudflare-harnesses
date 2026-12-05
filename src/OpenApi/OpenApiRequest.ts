@@ -1,5 +1,4 @@
 import type { OpenApiOperation, OpenApiParameter } from "@checkfu/sdk/Schemas"
-import { isLocalOrPrivateHost } from "../Protocol/Network.ts"
 import * as Effect from "effect/Effect"
 import * as HashSet from "effect/HashSet"
 import * as JsonPointer from "effect/JsonPointer"
@@ -13,7 +12,7 @@ import {
 	isJsonArray,
 	isJsonObject,
 } from "./OpenApiTypes.ts"
-import { openApiBasePath } from "./OpenApiUrl.ts"
+import { isOpenApiBaseUrl, openApiBasePath } from "./OpenApiUrl.ts"
 
 export interface OpenApiHttpRequest {
 	readonly method: string
@@ -266,21 +265,13 @@ const isHeaderText = (text: string): boolean => {
 	return true
 }
 
-const parseBase = (baseUrl: string): Effect.Effect<URL, Failure> => {
-	const base = URL.canParse(baseUrl) ? new URL(baseUrl) : undefined
-	return base === undefined ||
-		base.protocol !== "https:" ||
-		base.username !== "" ||
-		base.password !== "" ||
-		base.search !== "" ||
-		base.hash !== "" ||
-		isLocalOrPrivateHost(base.hostname)
-		? fail(
+const parseBase = (baseUrl: string): Effect.Effect<URL, Failure> =>
+	isOpenApiBaseUrl(baseUrl)
+		? Effect.succeed(new URL(baseUrl))
+		: fail(
 				"invalid_base_url",
 				"The base URL must be a public HTTPS URL without credentials, query or fragment.",
 			)
-		: Effect.succeed(base)
-}
 
 const UNSAFE_SEGMENT = /[\\;]|%2f|%5c|%3b/iu
 const PATH_PARAMETER = /\{([^{}]*)\}/gu
