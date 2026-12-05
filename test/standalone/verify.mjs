@@ -13,6 +13,7 @@ import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
 import { modelResponse } from "./messages.mjs"
 import { verifyStarter } from "./verify-starter.mjs"
+import { verifyOpenCodeReceipt } from "./verify-opencode-receipt.mjs"
 
 assert.equal(hostTurnRequest, HarnessTurnRequest)
 assert.ok(harnessStorageManifest.some(({ id }) => id === "session-table:checkfu_turn_calls"))
@@ -42,7 +43,10 @@ const startWorker = () =>
 			compatibilityFlags,
 			modulesRoot: directory,
 			modules: [{ type: "ESModule", path: script }],
-			durableObjects: { SESSIONS: { className: "Session", useSQLite: true } },
+			durableObjects: {
+				SESSIONS: { className: "Session", useSQLite: true },
+				RECEIPTS: { className: "OpenCodeReceiptProbe", useSQLite: true },
+			},
 			resourcePersistencePath: join(directory, "storage"),
 			outboundService: async (request) => {
 				const { origin } = new URL(request.url)
@@ -206,6 +210,7 @@ try {
 	const continued = await post(worker, "/deepseek", deepSeekTurn)
 	assert.equal(continued.reply?.text, "Installed DeepSeek reply.", JSON.stringify(continued))
 	assert.equal(deepSeekRequests, requestsBeforeChange + 1)
+	await verifyOpenCodeReceipt(worker)
 } finally {
 	await worker?.dispose()
 	await rm(directory, { recursive: true, force: true })

@@ -11,6 +11,9 @@ import { makeModelUsageRecorder } from "@checkfu/harnesses/usage"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { modelResponse } from "./messages.mjs"
+import { OpenCodeReceiptProbe, receiptPath } from "./opencode-receipt.mjs"
+
+export { OpenCodeReceiptProbe }
 
 const endpoint = "https://harness.example.com/step"
 const token = "fixture-service-token"
@@ -214,10 +217,14 @@ const durableHarnesses = new Set([
 	"opencode",
 ])
 
-/** @type {ExportedHandler<{ SESSIONS: DurableObjectNamespace<Session> }>} */
+/** @type {ExportedHandler<{ SESSIONS: DurableObjectNamespace<Session>, RECEIPTS: DurableObjectNamespace<OpenCodeReceiptProbe> }>} */
 export default {
 	fetch: (request, env) => {
-		const name = new URL(request.url).pathname.split("/")[1] ?? ""
+		const path = new URL(request.url).pathname
+		if (path.startsWith(receiptPath)) {
+			return env.RECEIPTS.getByName(path.slice(receiptPath.length)).fetch(request)
+		}
+		const name = path.split("/")[1] ?? ""
 		return env.SESSIONS.getByName(durableHarnesses.has(name) ? name : "custom").fetch(request)
 	},
 }
