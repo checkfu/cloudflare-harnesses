@@ -18,6 +18,15 @@ try {
 		[resolve(import.meta.dirname, "../node_modules/typescript/bin/tsc"), "--project", "tsconfig.json"],
 		{ cwd: consumer, stdio: "inherit" },
 	)
+	execFileSync(
+		process.execPath,
+		[
+			resolve(import.meta.dirname, "../node_modules/typescript/bin/tsc"),
+			"--project",
+			"tsconfig.imported-state.json",
+		],
+		{ cwd: consumer, stdio: "inherit" },
+	)
 	execFileSync(process.execPath, ["verify.mjs"], { cwd: consumer, stdio: "inherit" })
 } finally {
 	rmSync(consumer, { force: true, recursive: true })

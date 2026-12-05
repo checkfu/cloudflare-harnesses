@@ -98,7 +98,6 @@
 		"@checkfu/integrations": "0.0.2",
 		"@checkfu/sdk": "0.0.2",
 		"@cloudflare/computer": "0.11.4",
-		"@cloudflare/workers-types": "5.20261118.1",
 		"@earendil-works/chord": "1.7.0",
 		"@earendil-works/pi-ai": "1.7.0",
 		"@earendil-works/pi-codemode": "1.7.0",
@@ -112,6 +111,7 @@
 	},
 	"devDependencies": {
 		"@alchemy.run/cloudflare": "2.0.0-beta.87",
+		"@cloudflare/workers-types": "5.20261118.1",
 		"@effect/platform-node": "4.1.7",
 		"@effect/sql-d1": "4.1.7",
 		"@effect/tsgo": "0.73.2",
@@ -125,6 +125,7 @@
 	},
 	"peerDependencies": {
 		"@alchemy.run/cloudflare": "*",
+		"@cloudflare/workers-types": "^5.20261118.1",
 		"rolldown": "^1.2.16"
 	},
 	"peerDependenciesMeta": {
