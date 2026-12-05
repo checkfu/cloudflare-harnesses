@@ -27,7 +27,11 @@ export const ApiAnswer = Schema.Union([
 		body: Schema.String,
 		allow_structured: Schema.optionalKey(Schema.Literal(true)),
 	}),
-	Schema.Struct({ ok: Schema.Literal(false), message: Schema.String }),
+	Schema.Struct({
+		ok: Schema.Literal(false),
+		message: Schema.String,
+		too_large: Schema.optionalKey(Schema.Literal(true)),
+	}),
 ])
 export type ApiAnswer = typeof ApiAnswer.Type
 
@@ -38,11 +42,13 @@ export const uncertainApiAnswer = (method: string, message: string) => ({
 		: `${message} The operation may have taken effect. Check its outcome before retrying.`,
 })
 
-const tooLarge = (method: string, limit: number): ApiAnswer =>
-	uncertainApiAnswer(
+const tooLarge = (method: string, limit: number): ApiAnswer => ({
+	...uncertainApiAnswer(
 		method,
 		`The API answered with more than ${limit} bytes, more than a tool result can hold. Ask for less: a smaller page, a narrower filter, or fewer fields.`,
-	)
+	),
+	too_large: true,
+})
 
 const responseMedia = (type: string | null): MIMEType | undefined => {
 	if (type === null) {
@@ -73,8 +79,8 @@ export const openApiAnswerOf = async (
 	method: string,
 	signal: AbortSignal,
 	contentType = response.headers.get("content-type"),
+	limit = MAX_API_RESPONSE_BYTES,
 ): Promise<ApiAnswer> => {
-	const limit = MAX_API_RESPONSE_BYTES
 	const declared = Number(response.headers.get("content-length") ?? "")
 	const representationLength =
 		response.body === null && (method === "HEAD" || (method === "GET" && response.status === 304))

@@ -1,8 +1,9 @@
 import type { OpenApiOperation } from "@checkfu/sdk/Schemas"
 import { compile } from "@earendil-works/pi-schema"
 import { describe, expect, it } from "@effect/vitest"
-import type * as Schema from "effect/Schema"
-import { openApiAnswerOf, outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
+import * as Schema from "effect/Schema"
+import { ApiAnswer, openApiAnswerOf } from "../src/Host/OpenApi.ts"
+import { outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
 import { mcpExtension, mcpRegistry, mcpSearchExtension, withinCatalog } from "../src/Pi/PiMcp.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
@@ -388,5 +389,27 @@ it.each([
 	expect(await report.execute({}, {} as never, {} as never)).toMatchObject({
 		isError: false,
 		structuredOutput: value,
+	})
+})
+
+it.for([
+	{ label: "declared length", headers: new Headers({ "content-length": "4" }) },
+	{ label: "streamed bytes", headers: new Headers() },
+])("reports a host OpenAPI response budget exceeded by $label", async ({ headers }) => {
+	const signal = new AbortController().signal
+	const exact = await openApiAnswerOf(new Response("éé"), "GET", signal, undefined, 4)
+	expect(exact).toMatchObject({ ok: true, body: "éé" })
+
+	const refused = await openApiAnswerOf(
+		new Response("éé", { headers }),
+		"POST",
+		signal,
+		undefined,
+		3,
+	)
+	expect(Schema.decodeUnknownSync(ApiAnswer)(refused)).toMatchObject({
+		ok: false,
+		too_large: true,
+		message: expect.stringContaining("The operation may have taken effect."),
 	})
 })

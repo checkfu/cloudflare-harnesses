@@ -1,12 +1,13 @@
 export {
 	API_CALL_TIMEOUT_MS,
+	ApiAnswer,
 	openApiAnswerOf,
 	requestOf,
 	uncertainApiAnswer,
 } from "../OpenApi/OpenApiCall.ts"
-export type { ApiAnswer, ApiRequest } from "../OpenApi/OpenApiCall.ts"
+export type { ApiRequest } from "../OpenApi/OpenApiCall.ts"
 export { hasSingleMediaType } from "../OpenApi/OpenApiMedia.ts"
-export { validOperationPath } from "../OpenApi/OpenApiRequest.ts"
+export { buildRequest, validOperationPath } from "../OpenApi/OpenApiRequest.ts"
 export {
 	CREDENTIAL_HEADERS,
 	DEFAULT_OPENAPI_LIMITS,
