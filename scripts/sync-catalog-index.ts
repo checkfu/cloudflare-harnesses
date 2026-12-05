@@ -46,9 +46,6 @@ const formatInt = (value: number): string => {
 	return raw.length >= 5 ? raw.replaceAll(/\B(?=(\d{3})+(?!\d))/g, "_") : raw
 }
 
-const formatJsonLiteral = (value: unknown): string =>
-	JSON.stringify(value).replaceAll(/(?<!\.)\b\d{5,}\b/g, (match) => formatInt(Number(match)))
-
 const isWireModel = (model: Model<Api>): model is Model<WireFormat> =>
 	hasApi(model, "openai-completions") ||
 	hasApi(model, "anthropic-messages") ||
@@ -390,27 +387,27 @@ export type CostTuple = readonly [
 ]
 
 export const MODEL_COSTS: ReadonlyArray<CostTuple> = [
-${costsPalette.items.map((item) => `\t${formatJsonLiteral(item)},`).join("\n")}
+${costsPalette.items.map((item) => `\t${JSON.stringify(item)},`).join("\n")}
 ]
 
 export const THINKING_LEVEL_MAPS: ReadonlyArray<IndexedThinkingLevelMap> = [
-${thinkingMaps.items.map((item) => `\t${formatJsonLiteral(item)},`).join("\n")}
+${thinkingMaps.items.map((item) => `\t${JSON.stringify(item)},`).join("\n")}
 ]
 
 export const ANTHROPIC_COMPATS: ReadonlyArray<AnthropicMessagesCompat> = [
-${anthropicCompats.items.map((item) => `\t${formatJsonLiteral(item)},`).join("\n")}
+${anthropicCompats.items.map((item) => `\t${JSON.stringify(item)},`).join("\n")}
 ]
 
 export const OPENAI_RESPONSES_COMPATS: ReadonlyArray<OpenAIResponsesCompat> = [
-${openAIResponsesCompats.items.map((item) => `\t${formatJsonLiteral(item)},`).join("\n")}
+${openAIResponsesCompats.items.map((item) => `\t${JSON.stringify(item)},`).join("\n")}
 ]
 
 export const OPENAI_COMPLETIONS_COMPATS: ReadonlyArray<OpenAICompletionsCompat> = [
-${openAICompletionsCompats.items.map((item) => `\t${formatJsonLiteral(item)},`).join("\n")}
+${openAICompletionsCompats.items.map((item) => `\t${JSON.stringify(item)},`).join("\n")}
 ]
 
 export const MODEL_INPUT_LIMITS: ReadonlyArray<IndexedInputLimits> = [
-${inputLimitsPalette.items.map((item) => `\t${formatJsonLiteral(item)},`).join("\n")}
+${inputLimitsPalette.items.map((item) => `\t${JSON.stringify(item)},`).join("\n")}
 ]
 `
 
