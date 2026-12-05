@@ -1,7 +1,9 @@
-import { expect, it } from "vitest"
+import { expect, it } from "@effect/vitest"
+import * as Effect from "effect/Effect"
 import { openStepMcp } from "../container/src/StepMcp.ts"
 import { makeMcpCaller } from "../src/Pi/PiMcpCaller.ts"
-import { mcpCallScope } from "../src/Pi/PiMcpTypes.ts"
+import { connectMcp, describeMcpFailure } from "../src/Pi/PiMcpClient.ts"
+import { MAX_MCP_RESPONSE_BYTES, McpCall, mcpCallScope, NO_CREDENTIAL } from "../src/Pi/PiMcpTypes.ts"
 
 const token = "mcp-test-token"
 const tool = {
@@ -146,3 +148,25 @@ it.each([
 		await server.close()
 	}
 })
+
+it.effect("passes a rate limit through instead of trying the legacy protocol", () =>
+	Effect.gen(function* () {
+		const sent: Array<string> = []
+		const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+			sent.push(typeof init?.body === "string" ? init.body : "")
+			return new Response("slow down", { status: 429, headers: { "retry-after": "30" } })
+		}) as typeof fetch
+		const error = yield* Effect.flip(
+			connectMcp("https://docs.mcp.example/mcp", () => NO_CREDENTIAL, fetchFn).pipe(
+				Effect.scoped,
+				Effect.provideService(McpCall, mcpCallScope(1, MAX_MCP_RESPONSE_BYTES)),
+			),
+		)
+		expect(sent.length).toBeGreaterThan(0)
+		expect(sent.some((body) => body.includes('"initialize"'))).toBe(false)
+		expect(error.reason).toMatchObject({ _tag: "HttpError", status: 429 })
+		expect(describeMcpFailure(error)).toBe(
+			"The MCP server is limiting requests (429). Try again after 30.",
+		)
+	}),
+)
