@@ -36,6 +36,7 @@ const script = join(directory, "worker.mjs")
 const hostWorkspacePrompt = "The host collects deliverables in /customer/exports."
 let deepSeekRequests = 0
 let custodiedDeepSeekRequests = 0
+const openCodeEfforts = []
 const startWorker = () =>
 	new Miniflare(
 		convertV4MiniflareOptions({
@@ -59,7 +60,9 @@ const startWorker = () =>
 					return modelResponse(request, "Installed DeepSeek reply.")
 				}
 				if (origin === "https://api.anthropic.com") {
-					assert.ok(JSON.stringify(await request.clone().json()).includes(hostWorkspacePrompt))
+					const payload = await request.clone().json()
+					assert.ok(JSON.stringify(payload).includes(hostWorkspacePrompt))
+					openCodeEfforts.push(payload.output_config?.effort)
 					return modelResponse(request, "Installed OpenCode reply.")
 				}
 				return new Response("Unexpected outbound traffic.", { status: 502 })
@@ -145,6 +148,7 @@ try {
 			modelId,
 			system: null,
 			text: "Confirm the installed harness responds.",
+			...(name === "opencode" ? { effort: "low" } : {}),
 			...(name === "deepseek-custody" ? { modelCredentialId: "customer-vault/model-key" } : {}),
 			systemContext: hostWorkspacePrompt,
 			unpublishedOperationIds: [],
@@ -275,6 +279,20 @@ try {
 	const continued = await post(worker, "/deepseek", deepSeekTurn)
 	assert.equal(continued.reply?.text, "Installed DeepSeek reply.", JSON.stringify(continued))
 	assert.equal(deepSeekRequests, requestsBeforeChange + 1)
+	assert.deepEqual(openCodeEfforts, ["low"])
+	const nextOpenCode = await post(worker, "/opencode", {
+		operationId: turnOperationId(2),
+		turn: 2,
+		provider: "anthropic",
+		modelId: "claude-sonnet-4-6",
+		effort: "high",
+		system: null,
+		text: "Continue OpenCode after the restart.",
+		systemContext: hostWorkspacePrompt,
+		unpublishedOperationIds: [],
+	})
+	assert.equal(nextOpenCode.reply?.text, "Installed OpenCode reply.", JSON.stringify(nextOpenCode))
+	assert.deepEqual(openCodeEfforts, ["low", "high"])
 	await verifyOpenCodeReceipt(worker)
 } finally {
 	await worker?.dispose()
