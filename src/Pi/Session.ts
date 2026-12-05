@@ -362,9 +362,12 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			},
 			(provider) => sessionProviders.checkCredentials(provider),
 		)
+		let catalog: ReturnType<typeof sessionProviders.createModels> | undefined
 		const backend: PiDurableBackend = {
 			...harnessBackend,
 			hasModelCredential: modelCredentials?.has ?? (async () => false),
+			model: (provider, modelId) =>
+				(catalog ??= sessionProviders.createModels()).getModel(provider, modelId),
 			enterPreviewSegment: (operationId, segment) => {
 				const current = admittedExecution()
 				if (current?.operationId === operationId && current.segment < segment) {

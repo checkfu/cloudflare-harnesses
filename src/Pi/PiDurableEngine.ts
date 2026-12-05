@@ -3,7 +3,8 @@ import type { McpToolOf, TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { ModelUsage, ToolEvent } from "../Protocol/SessionFields.ts"
 import type { CredentialReference } from "../Providers/Credentials.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
-import type { AssistantMessage, Message } from "@earendil-works/pi-ai"
+import { clampThinkingLevel } from "@earendil-works/pi-ai"
+import type { Api, AssistantMessage, Message, Model, ModelThinkingLevel } from "@earendil-works/pi-ai"
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate"
 import {
 	AssistantEntry,
@@ -52,12 +53,17 @@ import {
 	settleTurnUsage,
 } from "./PiTurnUsage.ts"
 import { unavailableModelCredential } from "../Harness/HarnessTurn.ts"
-import type { HarnessTurnOutcome, HarnessTurnRequest } from "../Harness/TurnContract.ts"
+import type {
+	AgentEffort,
+	HarnessTurnOutcome,
+	HarnessTurnRequest,
+} from "../Harness/TurnContract.ts"
 
 export interface PiDurableBackend {
 	readonly withLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 	readonly hasApiKey: (provider: string) => boolean
 	readonly hasModelCredential?: (id: CredentialReference, provider: string) => Promise<boolean>
+	readonly model?: (provider: string, modelId: string) => Model<Api> | undefined
 	readonly missingCredentialsMessage?: (provider: string) => string
 	readonly isCancelled: (operationId: string) => boolean
 	readonly enterWorkspace: (turn: number, operationId: string) => Promise<boolean>
@@ -550,6 +556,12 @@ const admissionsOf = (backend: PiDurableBackend) => {
 	return created
 }
 
+export const turnThinkingLevel = (
+	effort: AgentEffort | undefined,
+	model: Model<Api> | undefined,
+): ModelThinkingLevel | null =>
+	effort === undefined ? null : model === undefined ? effort : clampThinkingLevel(model, effort)
+
 type PiTurnAdmission = boolean | "missing_key" | "missing_model_credential" | "turn_conflict"
 
 const admitPiTurn = (
@@ -589,6 +601,10 @@ const admitPiTurnUnderWay = (
 	const agent: AgentChange = {
 		...(request.repliesOnly === true ? { tools: [] } : {}),
 		model: { provider: request.provider, modelId: request.modelId },
+		thinkingLevel: turnThinkingLevel(
+			request.effort,
+			backend.model?.(request.provider, request.modelId),
+		),
 		instructions: request.system !== null && request.system.length > 0 ? request.system : null,
 		compaction: {
 			...PI_HARNESS_SETTINGS.compaction,
