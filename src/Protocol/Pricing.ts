@@ -1,8 +1,7 @@
 import * as Schema from "effect/Schema"
-import { NonNegativeInt, NonEmptyString } from "@checkfu/sdk/Schemas"
-export type { ModelRequestCost } from "@checkfu/sdk/Schemas"
 
 const Price = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))
+const TokenCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Rates = {
 	input: Price,
 	output: Price,
@@ -14,9 +13,9 @@ export const ModelPricingSnapshot = Schema.Union([
 	Schema.Struct({
 		type: Schema.Literal("catalog"),
 		currency: Schema.Literal("USD"),
-		source: NonEmptyString.check(Schema.isMaxLength(256)),
+		source: Schema.String.check(Schema.isMinLength(1)).check(Schema.isMaxLength(256)),
 		per_million_tokens: Schema.Struct(Rates),
-		tiers: Schema.Array(Schema.Struct({ input_tokens_above: NonNegativeInt, ...Rates })).check(
+		tiers: Schema.Array(Schema.Struct({ input_tokens_above: TokenCount, ...Rates })).check(
 			Schema.isMaxLength(32),
 		),
 		image_output_per_million_tokens: Schema.NullOr(Price),
