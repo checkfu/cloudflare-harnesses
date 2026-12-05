@@ -26,6 +26,9 @@ export const McpTurn = Schema.Struct({
 })
 export type McpTurn = typeof McpTurn.Type
 
+export const AgentEffort = Schema.Literals(["low", "medium", "high", "xhigh", "max"])
+export type AgentEffort = typeof AgentEffort.Type
+
 /** Use one operation ID per numbered turn and reuse it when retrying that turn. */
 export const HarnessTurnRequest = Schema.Struct({
 	harness: Schema.optionalKey(NonEmptyString),
@@ -35,6 +38,7 @@ export const HarnessTurnRequest = Schema.Struct({
 	turn: Schema.Finite,
 	provider: Schema.String.check(Schema.isMinLength(1)),
 	modelId: Schema.String,
+	effort: Schema.optionalKey(AgentEffort),
 	system: Schema.NullOr(Schema.String),
 	systemContext: Schema.optionalKey(Schema.String),
 	unattended: Schema.optionalKey(Unattended),

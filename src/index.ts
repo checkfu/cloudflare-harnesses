@@ -16,6 +16,7 @@ export type { PiConnectorSession, PiSessionOptions, PiWorkspace } from "./Pi/Ses
 export { staticPiProviderRuntime } from "./Pi/Providers.ts"
 export type { PiProviderRuntimeService, PiSessionProviders } from "./Pi/Providers.ts"
 export {
+	AgentEffort,
 	HarnessActionAnswer,
 	HarnessTurnRequest,
 	HarnessTurnOutcome,
