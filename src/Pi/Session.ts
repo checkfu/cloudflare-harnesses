@@ -18,6 +18,7 @@ import { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
 import { makeProviderUsageReceipts } from "../Harness/ProviderUsageReceipts.ts"
 import type { PreviewPacket } from "../Harness/TurnPreviews.ts"
 import type { HarnessTurnOutcome, HarnessTurnRequest, McpTurn } from "../Harness/TurnContract.ts"
+import { BuiltinTools, builtinToolOf } from "../Protocol/BuiltinTools.ts"
 import { decodeAgentTools } from "../Protocol/Connectors.ts"
 import type { AgentTool, CustomTool } from "../Protocol/Connectors.ts"
 import { Unattended } from "../Protocol/SessionFields.ts"
@@ -97,6 +98,8 @@ const decodeAdmittedExecution = Schema.decodeUnknownSync(Schema.UndefinedOr(PiAd
 const AGENT_TOOLS = "agent-tools"
 const UNATTENDED = "unattended"
 const decodeUnattended = Schema.decodeUnknownOption(Unattended)
+const BUILTINS = "builtin-tools"
+const decodeBuiltins = Schema.decodeUnknownOption(BuiltinTools)
 
 export const makePiHarnessBackend = (
 	harness: PiHarness,
@@ -225,6 +228,8 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			exec: (query, ...bindings) => rawCtx.storage.sql.exec(query, ...bindings),
 		})
 		let unattended = Option.getOrUndefined(decodeUnattended(rawCtx.storage.kv.get(UNATTENDED)))
+		let builtins = Option.getOrUndefined(decodeBuiltins(rawCtx.storage.kv.get(BUILTINS)))
+		const gatedToolOf = (name: string) => builtinToolOf(builtins, name) ?? mcp?.toolOf(name)
 		let declared: ReadonlyArray<AgentTool> | undefined
 		const agentTools = (): ReadonlyArray<AgentTool> => {
 			if (declared === undefined) {
@@ -288,7 +293,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			}
 			registry.install(
 				actionsExtension(
-					(name) => mcp?.toolOf(name),
+					gatedToolOf,
 					{ admit: (taskId) => turnCalls(admittedTurn()).admit(taskId) },
 					(name) => agentTools().some((tool) => tool.type === "custom" && tool.name === name),
 					() => unattended,
@@ -389,6 +394,12 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 						modelCredential: { id: request.modelCredentialId, provider: request.provider },
 					})
 				}
+				if (request.builtins === undefined) {
+					rawCtx.storage.kv.delete(BUILTINS)
+				} else {
+					rawCtx.storage.kv.put(BUILTINS, request.builtins)
+				}
+				builtins = request.builtins
 				if (request.unattended !== undefined && unattended === undefined) {
 					rawCtx.storage.kv.put(UNATTENDED, request.unattended)
 					unattended = request.unattended
@@ -407,7 +418,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				await mcp?.discover(request.turn, signal)
 				installTools()
 			},
-			mcpToolOf: (name) => mcp?.toolOf(name),
+			mcpToolOf: gatedToolOf,
 		}
 
 		return {
