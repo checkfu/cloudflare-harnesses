@@ -1,3 +1,8 @@
+import { DatabaseSync } from "node:sqlite"
+import fc from "fast-check"
+import { turnCallLog } from "../src/Pi/PiTurnCalls.ts"
+import { turnCalls } from "../src/Protocol/ToolEventBounds.ts"
+import { sqliteExecutor } from "./fixtures/SqliteExecutor.ts"
 import { MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
 import { REJECTED_KEY } from "../src/Pi/PiRejection.ts"
 import {
@@ -414,5 +419,56 @@ describe("Reading a settled turn's tool events", () => {
 			Math.ceil((MAX_TOOL_CALLS_PER_TURN * 2) / pageSize) + 1,
 		)
 		expect(pagesRead.count).toBeLessThan(transcript.length / pageSize)
+	})
+})
+
+describe("The calls a turn publishes", () => {
+	it("admits the same task ids in the durable and in-memory logs", () => {
+		const atCapacity = Array.from(
+			{ length: MAX_TOOL_CALLS_PER_TURN + 1 },
+			(_, index) => MAX_TOOL_CALLS_PER_TURN - index,
+		)
+		fc.assert(
+			fc.property(
+				fc.array(fc.nat(2 * MAX_TOOL_CALLS_PER_TURN), { minLength: 1, maxLength: 300 }),
+				(ids) => {
+					using db = new DatabaseSync(":memory:")
+					const durable = turnCallLog(sqliteExecutor(db))(1)
+					const memory = turnCalls()
+
+					for (const id of ids) {
+						expect(durable.admit(id), `task ${id}`).toBe(memory.admit(id))
+					}
+					expect(durable.admitted()).toEqual(memory.admitted().toSorted((a, b) => a - b))
+					expect(durable.admitted()).toHaveLength(
+						Math.min(new Set(ids).size, MAX_TOOL_CALLS_PER_TURN),
+					)
+				},
+			),
+			{ numRuns: 200, examples: [[atCapacity.concat(atCapacity.toReversed())]] },
+		)
+	})
+
+	it("gives a call its place once, and no more places than a turn's limit", () => {
+		using db = new DatabaseSync(":memory:")
+		const log = turnCallLog(sqliteExecutor(db))
+		const calls = log(1)
+		const first = Array.from({ length: MAX_TOOL_CALLS_PER_TURN + 9 }, (_, index) =>
+			calls.admit(1000 - index),
+		)
+		expect(first.filter(Boolean)).toHaveLength(MAX_TOOL_CALLS_PER_TURN)
+		expect(first.slice(0, MAX_TOOL_CALLS_PER_TURN).every(Boolean)).toBe(true)
+		const again = Array.from({ length: first.length }, (_, index) =>
+			calls.admit(1000 - (first.length - 1 - index)),
+		).toReversed()
+		expect(again).toEqual(first)
+		expect(calls.admitted()).toHaveLength(MAX_TOOL_CALLS_PER_TURN)
+
+		const next = log(2)
+		expect(next.admitted()).toEqual([])
+		expect(next.admit(1000)).toBe(true)
+		expect(calls.admit(7)).toBe(false)
+		expect(calls.admitted()).toHaveLength(MAX_TOOL_CALLS_PER_TURN)
+		expect(next.admitted()).toEqual([1000])
 	})
 })
