@@ -2,6 +2,7 @@ import type { OpenApiOperation, OpenApiParameter } from "@checkfu/sdk/Schemas"
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import { describe, expect, it } from "vitest"
+import { outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
 import { buildRequest } from "../src/OpenApi/OpenApiRequest.ts"
 import { publicDocumentHost } from "../src/OpenApi/OpenApiUrl.ts"
 
@@ -116,5 +117,49 @@ describe("OpenAPI query fields", () => {
 			buildRequest(operation, { query: { filter: { region: "east" } } }, base),
 		)
 		expect(request.url).toBe(`${base}/search?region=east`)
+	})
+})
+
+describe("an API answer given to the model", () => {
+	const operation = {
+		name: "getItem",
+		description: "",
+		method: "get" as const,
+		path: "/items/{id}",
+		parameters: [],
+		input_schema: { type: "object" },
+		output_schema: { type: "object" },
+	}
+
+	it("carries the status and body, as an error when the status is one", () => {
+		expect(
+			outcomeOf(operation, {
+				ok: true,
+				status: 404,
+				content_type: "application/json",
+				location: null,
+				body: '{"error":"gone"}',
+				allow_structured: true,
+			}),
+		).toEqual({
+			ok: true,
+			content: [
+				{ type: "text", text: 'HTTP 404\ncontent-type: application/json\n\n{"error":"gone"}' },
+			],
+			isError: true,
+		})
+	})
+
+	it("gives structured output for a JSON object when the operation declares one", () => {
+		expect(
+			outcomeOf(operation, {
+				ok: true,
+				status: 200,
+				content_type: "application/json",
+				location: null,
+				body: '{"id":"1"}',
+				allow_structured: true,
+			}),
+		).toMatchObject({ ok: true, structuredContent: { id: "1" }, isError: false })
 	})
 })
