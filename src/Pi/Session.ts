@@ -18,6 +18,7 @@ import { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
 import { makeProviderUsageReceipts } from "../Harness/ProviderUsageReceipts.ts"
 import type { PreviewPacket } from "../Harness/TurnPreviews.ts"
 import type { HarnessTurnOutcome, HarnessTurnRequest, McpTurn } from "../Harness/TurnContract.ts"
+import { builtinToolOf } from "../Protocol/BuiltinTools.ts"
 import { decodeAgentTools } from "../Protocol/Connectors.ts"
 import type { AgentTool, CustomTool } from "../Protocol/Connectors.ts"
 import { Unattended } from "../Protocol/SessionFields.ts"
@@ -225,6 +226,8 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			exec: (query, ...bindings) => rawCtx.storage.sql.exec(query, ...bindings),
 		})
 		let unattended = Option.getOrUndefined(decodeUnattended(rawCtx.storage.kv.get(UNATTENDED)))
+		const gatedToolOf = (name: string) =>
+			builtinToolOf(admittedExecution()?.builtins, name) ?? mcp?.toolOf(name)
 		let declared: ReadonlyArray<AgentTool> | undefined
 		const agentTools = (): ReadonlyArray<AgentTool> => {
 			if (declared === undefined) {
@@ -288,7 +291,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			}
 			registry.install(
 				actionsExtension(
-					(name) => mcp?.toolOf(name),
+					gatedToolOf,
 					{ admit: (taskId) => turnCalls(admittedTurn()).admit(taskId) },
 					(name) => agentTools().some((tool) => tool.type === "custom" && tool.name === name),
 					() => unattended,
@@ -382,11 +385,16 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				const execution = admittedExecution()
 				if (
 					execution?.operationId === request.operationId &&
-					request.modelCredentialId !== undefined
+					(request.modelCredentialId !== undefined || request.builtins !== undefined)
 				) {
 					rawCtx.storage.kv.put<PiAdmittedExecution>(ADMITTED_EXECUTION, {
 						...execution,
-						modelCredential: { id: request.modelCredentialId, provider: request.provider },
+						...(request.modelCredentialId === undefined
+							? {}
+							: {
+									modelCredential: { id: request.modelCredentialId, provider: request.provider },
+								}),
+						...(request.builtins === undefined ? {} : { builtins: request.builtins }),
 					})
 				}
 				if (request.unattended !== undefined && unattended === undefined) {
@@ -407,7 +415,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				await mcp?.discover(request.turn, signal)
 				installTools()
 			},
-			mcpToolOf: (name) => mcp?.toolOf(name),
+			mcpToolOf: gatedToolOf,
 		}
 
 		return {

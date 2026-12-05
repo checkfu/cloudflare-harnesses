@@ -24,6 +24,7 @@ import { bool, obj, str } from "@earendil-works/pi-schema"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
+import { BUILTIN_TOOL_SERVER } from "../Protocol/BuiltinTools.ts"
 import { MCP_UNCONFIRMED_KEY, mcpFailureText } from "./PiMcpTypes.ts"
 import { blockAtGate } from "./PiRejection.ts"
 
@@ -215,8 +216,10 @@ export const actionsExtension = (
 				afterTool: async (call, result, api, context) => {
 					const waited = (await api.memo(ACTION_MEMO, context)) !== undefined
 					// Pi reports an interrupted execution intent on recovery and never reruns it.
+					const gated = toolOf(call.name)
 					const interrupted =
-						toolOf(call.name) !== undefined &&
+						gated !== undefined &&
+						gated.server !== BUILTIN_TOOL_SERVER &&
 						result.diagnostics?.some(({ code }) => code === "interrupted") === true
 					if (!waited && !interrupted) {
 						return undefined

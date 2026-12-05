@@ -23,6 +23,13 @@ export {
 	turnOperationId,
 } from "./Harness/TurnContract.ts"
 export type { HarnessParkedCall, McpTurn } from "./Harness/TurnContract.ts"
+export {
+	BUILTIN_TOOL_NAMES,
+	BUILTIN_TOOL_SERVER,
+	BuiltinToolName,
+	BuiltinTools,
+} from "./Protocol/BuiltinTools.ts"
+export type { BuiltinToolConfig } from "./Protocol/BuiltinTools.ts"
 export type { PreviewPacket } from "./Harness/TurnPreviews.ts"
 export type { ManagedConnectorSession } from "./Harness/ManagedToolHost.ts"
 export { makeSessionMcp } from "./Pi/PiMcpSession.ts"

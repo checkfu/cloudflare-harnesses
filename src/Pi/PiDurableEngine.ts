@@ -27,6 +27,7 @@ import type {
 	SignalResult,
 	SignalToken,
 	TaskId,
+	ToolRegistration,
 } from "@earendil-works/pi-durable"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
@@ -45,6 +46,7 @@ import {
 } from "./PiRefusals.ts"
 import { ActiveUsage, OperationTurn, SessionSystemContext } from "./PiDocRegistry.ts"
 import { MCP_UNCONFIRMED_KEY } from "./PiMcpTypes.ts"
+import { disabledBuiltinTools } from "../Protocol/BuiltinTools.ts"
 import { rejectionIn } from "./PiRejection.ts"
 import {
 	beginTurnUsage,
@@ -616,6 +618,12 @@ const admitPiTurn = (
 			),
 	)
 
+// Pi stores the filter by name and reads nothing else of a registration.
+const builtinFilter = (names: ReadonlyArray<string>): NonNullable<AgentChange["tools"]> | null =>
+	names.length === 0
+		? null
+		: { remove: names.map((name) => ({ name }) as unknown as ToolRegistration) }
+
 const admitPiTurnUnderWay = (
 	backend: PiDurableBackend,
 	request: HarnessTurnRequest,
@@ -623,7 +631,12 @@ const admitPiTurnUnderWay = (
 	const operationId = request.operationId
 	const system = request.systemContext
 	const agent: AgentChange = {
-		...(request.repliesOnly === true ? { tools: [] } : {}),
+		tools:
+			request.repliesOnly === true
+				? []
+				: builtinFilter(
+						request.builtins === undefined ? [] : disabledBuiltinTools(request.builtins),
+					),
 		model: { provider: request.provider, modelId: request.modelId },
 		thinkingLevel: turnThinkingLevel(
 			request.effort,

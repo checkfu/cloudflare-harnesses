@@ -10,6 +10,13 @@ export {
 	turnOperationId,
 } from "../Harness/TurnContract.ts"
 export type { HarnessParkedCall } from "../Harness/TurnContract.ts"
+export {
+	BUILTIN_TOOL_NAMES,
+	BUILTIN_TOOL_SERVER,
+	BuiltinToolName,
+	BuiltinTools,
+} from "../Protocol/BuiltinTools.ts"
+export type { BuiltinToolConfig } from "../Protocol/BuiltinTools.ts"
 export type { PreviewPacket, PreviewRequest } from "../Harness/TurnPreviews.ts"
 export {
 	AgentToolsText,

@@ -7,6 +7,7 @@ import {
 } from "@checkfu/sdk/Schemas"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import { AgentToolsText, McpServerBinding } from "../Protocol/Connectors.ts"
+import { BuiltinTools } from "../Protocol/BuiltinTools.ts"
 import { ModelStopReason, TurnInterrupted } from "../Protocol/TurnStops.ts"
 import {
 	ModelReplyBlockLengths,
@@ -47,6 +48,7 @@ export const HarnessTurnRequest = Schema.Struct({
 	published: Schema.optionalKey(Schema.Array(PublishedTurn)),
 	mcp: Schema.optionalKey(McpTurn),
 	tools: Schema.optionalKey(AgentToolsText),
+	builtins: Schema.optionalKey(BuiltinTools),
 })
 export type HarnessTurnRequest = typeof HarnessTurnRequest.Type
 
