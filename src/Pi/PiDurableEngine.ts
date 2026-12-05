@@ -49,6 +49,7 @@ import { rejectionIn } from "./PiRejection.ts"
 import {
 	beginTurnUsage,
 	enterTurnUsageSegment,
+	lastReportedTools,
 	pauseTurnUsage,
 	settleTurnUsage,
 } from "./PiTurnUsage.ts"
@@ -513,7 +514,30 @@ export const pausePiDurableTurn = (
 	segment?: number,
 ): Effect.Effect<ModelUsage> =>
 	backend.withLock(
-		Effect.promise(async () => pauseTurnUsage(await backend.pi(), operationId, pause, segment)),
+		Effect.promise(async () => {
+			const pi = await backend.pi()
+			return pauseTurnUsage(pi, operationId, pause, segment, async () => {
+				const turn = await operationTurn(pi, operationId)
+				if (turn === undefined) {
+					return
+				}
+				const matchesPause = async () =>
+					(await parkedActions(pi, turn))?.map((call) => call.tool_use_id).join(",") === pause
+				if (!(await matchesPause())) {
+					return
+				}
+				const events = await readTurnToolEvents(
+					pi,
+					operationId,
+					turn,
+					backend.mcpToolOf,
+					backend.turnCalls?.(turn),
+				)
+				if (await matchesPause()) {
+					return [...new Set(events.map((event) => event.tool_use_id))]
+				}
+			})
+		}),
 	)
 
 export const answerPiDurableCall = (
@@ -744,6 +768,7 @@ const observeAdmittedPiTurn = Effect.fn("PiDurableEngine.observeAdmittedTurn")(f
 	backend: PiDurableBackend,
 	operationId: string,
 	providerForLog: string,
+	segment?: number,
 ): Effect.fn.Return<HarnessTurnOutcome> {
 	const turn = yield* Effect.promise(async () => operationTurn(await backend.pi(), operationId))
 	if (turn === undefined) {
@@ -763,9 +788,17 @@ const observeAdmittedPiTurn = Effect.fn("PiDurableEngine.observeAdmittedTurn")(f
 	return yield* Effect.uninterruptible(
 		Effect.gen(function* () {
 			const pi = yield* Effect.promise(() => backend.pi())
-			const tool_events = yield* Effect.promise(() =>
-				readTurnToolEvents(pi, operationId, turn, backend.mcpToolOf, backend.turnCalls?.(turn)),
-			)
+			const tool_events = yield* Effect.promise(async () => {
+				const reported = new Set(await lastReportedTools(pi, operationId, segment))
+				const events = await readTurnToolEvents(
+					pi,
+					operationId,
+					turn,
+					backend.mcpToolOf,
+					backend.turnCalls?.(turn),
+				)
+				return events.filter((event) => !reported.has(event.tool_use_id))
+			})
 			if (settled.status === "paused") {
 				return {
 					ok: "paused" as const,
@@ -894,7 +927,7 @@ export const recoverPiDurableTurn = Effect.fn("PiDurableEngine.recoverTurn")(fun
 	if (probe === "cancelled") {
 		return { ok: false, error: { _tag: "TurnInterrupted" } }
 	}
-	return yield* observeAdmittedPiTurn(backend, operationId, "unknown")
+	return yield* observeAdmittedPiTurn(backend, operationId, "unknown", segment)
 })
 
 export const runPiDurableTurn = Effect.fn("PiDurableEngine.runTurn")(function* (

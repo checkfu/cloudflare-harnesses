@@ -222,6 +222,7 @@ export const pauseTurnUsage = async (
 	operation: string,
 	pause: string,
 	segment?: number,
+	acknowledgedTools?: () => Promise<Array<string> | undefined>,
 ): Promise<ModelUsage> => {
 	// An older caller also resumes without a segment. Its receipt used a read-and-debit protocol.
 	const legacyKey = `${operation}:pause:${pause}`
@@ -247,6 +248,7 @@ export const pauseTurnUsage = async (
 	if (saved !== undefined) {
 		return copyModelUsage(saved.usage)
 	}
+	const reportedTools = await acknowledgedTools?.()
 	const recorded = await pi.commit(async (tx) => {
 		const active = await tx.doc(ActiveUsage)
 		if (active.operation !== operation) {
@@ -256,10 +258,23 @@ export const pauseTurnUsage = async (
 		const { usage } = await tx.doc(PausedUsage, key, {
 			usage: usageSince(active, watermark),
 			watermark,
+			...(reportedTools === undefined ? {} : { reportedTools }),
 		})
 		return copyModelUsage(usage)
 	}, BACKGROUND_CONTEXT)
 	return recorded ?? { input_tokens: 0, output_tokens: 0 }
+}
+
+export const lastReportedTools = async (
+	pi: Harness,
+	operation: string,
+	segment = 1,
+): Promise<ReadonlyArray<string>> => {
+	if (segment <= 1) {
+		return []
+	}
+	const previous = await pi.snapshot(PausedUsage, pauseKey(operation, segment - 1), BACKGROUND_CONTEXT)
+	return previous?.reportedTools ?? []
 }
 
 export const enterTurnUsageSegment = async (

@@ -10,7 +10,7 @@ import { durableSessionMcp } from "@checkfu/harnesses/mcp"
 import { makeModelUsageRecorder } from "@checkfu/harnesses/usage"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { modelResponse } from "./messages.mjs"
+import { modelResponse, piPausePrompt } from "./messages.mjs"
 import { OpenCodeReceiptProbe, receiptPath } from "./opencode-receipt.mjs"
 
 export { OpenCodeReceiptProbe }
@@ -22,8 +22,18 @@ const decodeRequest = Schema.decodeUnknownSync(CustomHarnessRequest)
 const decodeAnswer = Schema.decodeUnknownSync(
 	Schema.Struct({ id: Schema.String, answer: HarnessActionAnswer }),
 )
-const decodeRecovery = Schema.decodeUnknownSync(Schema.Struct({ operationId: Schema.String }))
+const recoverInput = {
+	operationId: Schema.String,
+	segment: Schema.optionalKey(Schema.Int),
+}
+const decodeRecovery = Schema.decodeUnknownSync(Schema.Struct(recoverInput))
+const decodePause = Schema.decodeUnknownSync(
+	Schema.Struct({ ...recoverInput, pause: Schema.String }),
+)
 const decodeTurn = Schema.decodeUnknownSync(HarnessTurnRequest)
+const decodeNote = Schema.decodeUnknownSync(
+	Schema.Struct({ note: Schema.Literals(["Vancouver", "Toronto"]) }),
+)
 
 // A BYOH service can use the wire entry point independently of the session.
 /** @type {typeof fetch} */
@@ -64,10 +74,20 @@ const customStep = async (input, init) => {
 
 /** @returns {import("@checkfu/harnesses").PiWorkspace} */
 const workspace = () => ({
-	declarations: async () => [],
+	declarations: async () => [
+		{
+			name: "read_host_note",
+			description: "Read the host's note.",
+			parameters: { type: "object", properties: { note: { type: "string" } }, required: ["note"] },
+		},
+	],
 	enter: async () => true,
-	call: async () => {
-		throw new Error("The host declared no workspace tools.")
+	call: async (_turn, call) => {
+		if (call.name !== "read_host_note") throw new Error("Unexpected workspace tool.")
+		return {
+			content: [{ type: "text", text: `Host note ${decodeNote(call.arguments).note} read.` }],
+			isError: false,
+		}
 	},
 	saveToolResultFiles: async () => false,
 	writeScriptOutput: async () => undefined,
@@ -105,7 +125,39 @@ const sessionOptions = (state) => {
 				providers: staticPiProviderRuntime({
 					...providerConfig,
 					managedProviderFetch: () => (input, init) =>
-						modelResponse(new Request(input, init), "Installed Pi reply."),
+						modelResponse(new Request(input, init), (payload) => {
+							const body = JSON.stringify(payload)
+							if (body.includes("Weather receipt for Toronto is cloudy."))
+								return "Pi resumed both tool calls."
+							if (body.includes("Host note Toronto read.")) {
+								return {
+									id: "toolu_weather_toronto",
+									name: "current_weather",
+									input: { city: "Toronto" },
+								}
+							}
+							if (body.includes("Weather receipt for Vancouver is sunny.")) {
+								return {
+									id: "toolu_note_toronto",
+									name: "read_host_note",
+									input: { note: "Toronto" },
+								}
+							}
+							if (body.includes("Host note Vancouver read.")) {
+								return {
+									id: "toolu_weather_vancouver",
+									name: "current_weather",
+									input: { city: "Vancouver" },
+								}
+							}
+							return body.includes(piPausePrompt)
+								? {
+										id: "toolu_note_vancouver",
+										name: "read_host_note",
+										input: { note: "Vancouver" },
+									}
+								: "Installed Pi reply."
+						}),
 				}),
 				codeMode: () => {
 					throw new Error("This journey did not request Code Mode.")
@@ -189,13 +241,17 @@ export class Session extends DurableObject {
 			this.ctx.storage.kv.delete("harness-model-binding")
 			return Response.json({ ok: true })
 		}
-		if (pathname === "/answer") {
+		if (pathname.endsWith("/answer")) {
 			const { id, answer } = decodeAnswer(await request.json())
 			return Response.json(await Effect.runPromise(session.answerCall(id, answer)))
 		}
-		if (pathname === "/recover") {
-			const { operationId } = decodeRecovery(await request.json())
-			return Response.json(await Effect.runPromise(session.recoverTurn(operationId)))
+		if (pathname.endsWith("/recover")) {
+			const { operationId, segment } = decodeRecovery(await request.json())
+			return Response.json(await Effect.runPromise(session.recoverTurn(operationId, segment)))
+		}
+		if (pathname.endsWith("/pause")) {
+			const { operationId, pause, segment } = decodePause(await request.json())
+			return Response.json(await Effect.runPromise(session.pauseUsage(operationId, pause, segment)))
 		}
 		return Response.json(await Effect.runPromise(session.runTurn(decodeTurn(await request.json()))))
 	}

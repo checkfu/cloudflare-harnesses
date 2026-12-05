@@ -11,7 +11,7 @@ import { harnessWorkerdPlugins } from "@checkfu/harnesses/workerd"
 import * as Schema from "effect/Schema"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
-import { modelResponse } from "./messages.mjs"
+import { modelResponse, piPausePrompt } from "./messages.mjs"
 import { verifyStarter } from "./verify-starter.mjs"
 import { verifyOpenCodeReceipt } from "./verify-opencode-receipt.mjs"
 
@@ -167,6 +167,71 @@ try {
 		assert.equal(receipt.settlement.input_tokens, 19)
 		assert.equal(receipt.settlement.output_tokens, 7)
 	}
+
+	const piTurn = {
+		...turn,
+		operationId: turnOperationId(2),
+		turn: 2,
+		provider: "anthropic",
+		modelId: "claude-sonnet-4-6",
+		text: piPausePrompt,
+	}
+	let piOutcome = await post(worker, "/pi", piTurn)
+	const reported = new Set()
+	let lastPause = ""
+	for (const { segment, city, forecast } of [
+		{ segment: 1, city: "Vancouver", forecast: "sunny" },
+		{ segment: 2, city: "Toronto", forecast: "cloudy" },
+	]) {
+		assert.equal(piOutcome.ok, "paused", JSON.stringify(piOutcome))
+		assert.equal(piOutcome.calls.length, 1)
+		assert.deepEqual(piOutcome.calls[0].input, { city })
+		const events = piOutcome.tool_events
+		assert.ok(
+			events.every((event) => !reported.has(event.tool_use_id)),
+			JSON.stringify(piOutcome),
+		)
+		assert.equal(
+			events.filter((event) => event.type === "tool_use" && event.name === "read_host_note").length,
+			1,
+		)
+		for (const event of events) reported.add(event.tool_use_id)
+		lastPause = piOutcome.calls[0].tool_use_id
+		const pause = { operationId: piTurn.operationId, pause: lastPause, segment }
+		const pauseUsage = await post(worker, "/pi/pause", pause)
+		assert.equal(pauseUsage.input_tokens, 38)
+		assert.equal(pauseUsage.output_tokens, 14)
+		await worker.dispose()
+		worker = startWorker()
+		assert.deepEqual(await post(worker, "/pi/pause", pause), pauseUsage)
+		assert.equal(
+			await post(worker, "/pi/answer", {
+				id: lastPause,
+				answer: { ...answer, text: `Weather receipt for ${city} is ${forecast}.` },
+			}),
+			"delivered",
+		)
+		piOutcome = await post(worker, "/pi/recover", {
+			operationId: piTurn.operationId,
+			segment: segment + 1,
+		})
+	}
+	assert.equal(piOutcome.ok, true, JSON.stringify(piOutcome))
+	assert.equal(piOutcome.reply.text, "Pi resumed both tool calls.")
+	assert.equal(piOutcome.reply.input_tokens, 19)
+	assert.equal(piOutcome.reply.output_tokens, 7)
+	assert.deepEqual(piOutcome.tool_events, [
+		{
+			type: "tool_result",
+			tool_use_id: lastPause,
+			content: [{ type: "text", text: "Weather receipt for Toronto is cloudy." }],
+			is_error: false,
+		},
+	])
+	assert.deepEqual(
+		await post(worker, "/pi/recover", { operationId: piTurn.operationId, segment: 3 }),
+		piOutcome,
+	)
 
 	const deepSeekTurn = {
 		operationId: turnOperationId(2),
