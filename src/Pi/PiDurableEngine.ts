@@ -1,7 +1,7 @@
 import { boundToolEvents } from "../Protocol/ToolEventBounds.ts"
 import type { McpToolOf, TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { ModelUsage, ToolEvent } from "../Protocol/SessionFields.ts"
-import type { ProviderCredentialId } from "@checkfu/sdk/Schemas"
+import type { CredentialReference } from "../Providers/Credentials.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai"
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate"
@@ -57,7 +57,7 @@ import type { HarnessTurnOutcome, HarnessTurnRequest } from "../Harness/TurnCont
 export interface PiDurableBackend {
 	readonly withLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 	readonly hasApiKey: (provider: string) => boolean
-	readonly hasModelCredential?: (id: ProviderCredentialId, provider: string) => Promise<boolean>
+	readonly hasModelCredential?: (id: CredentialReference, provider: string) => Promise<boolean>
 	readonly missingCredentialsMessage?: (provider: string) => string
 	readonly isCancelled: (operationId: string) => boolean
 	readonly enterWorkspace: (turn: number, operationId: string) => Promise<boolean>

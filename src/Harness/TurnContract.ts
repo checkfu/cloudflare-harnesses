@@ -3,7 +3,6 @@ import {
 	EnvironmentNetworking,
 	MAX_THINKING_TEXT_LENGTH,
 	NonEmptyString,
-	ProviderCredentialId,
 } from "@checkfu/sdk/Schemas"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import { AgentToolsText, McpServerBinding } from "../Protocol/Connectors.ts"
@@ -14,6 +13,7 @@ import {
 	ToolEvent,
 	Unattended,
 } from "../Protocol/SessionFields.ts"
+import { CredentialReference } from "../Providers/Credentials.ts"
 import * as Schema from "effect/Schema"
 
 const TURN_OPERATION_PREFIX = "turn:"
@@ -30,7 +30,7 @@ export type McpTurn = typeof McpTurn.Type
 export const HarnessTurnRequest = Schema.Struct({
 	harness: Schema.optionalKey(NonEmptyString),
 	repliesOnly: Schema.optionalKey(Schema.Literal(true)),
-	modelCredentialId: Schema.optionalKey(ProviderCredentialId),
+	modelCredentialId: Schema.optionalKey(CredentialReference),
 	operationId: Schema.String,
 	turn: Schema.Finite,
 	provider: Schema.String.check(Schema.isMinLength(1)),

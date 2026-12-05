@@ -5,3 +5,4 @@ export type {
 	SettleUsageInput,
 } from "../Pi/ModelUsageCalls.ts"
 export { TokenCounts, UsageJson, emptyTokenCounts } from "../Protocol/Usage.ts"
+export { beginModelUsageInput, settleModelUsageInput } from "../Protocol/UsageRpc.ts"

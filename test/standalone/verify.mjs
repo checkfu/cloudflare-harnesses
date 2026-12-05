@@ -32,6 +32,7 @@ const script = join(directory, "worker.mjs")
 
 const hostWorkspacePrompt = "The host collects deliverables in /customer/exports."
 let deepSeekRequests = 0
+let custodiedDeepSeekRequests = 0
 const startWorker = () =>
 	new Miniflare(
 		convertV4MiniflareOptions({
@@ -46,6 +47,9 @@ const startWorker = () =>
 				if (origin === "https://provider.invalid") {
 					assert.ok(JSON.stringify(await request.clone().json()).includes(hostWorkspacePrompt))
 					deepSeekRequests++
+					if (request.headers.get("x-key-issuer") === "standalone-host") {
+						custodiedDeepSeekRequests++
+					}
 					return modelResponse(request, "Installed DeepSeek reply.")
 				}
 				if (origin === "https://api.anthropic.com") {
@@ -125,6 +129,7 @@ try {
 		["pi", "anthropic", "claude-sonnet-4-6", "Installed Pi reply."],
 		["deepseek", "deepseek", "deepseek-v4.1-flash", "Installed DeepSeek reply."],
 		["deepseek-host", "deepseek", "deepseek-v4.1-flash", "Installed DeepSeek reply."],
+		["deepseek-custody", "deepseek", "deepseek-v4.1-flash", "Installed DeepSeek reply."],
 		["opencode", "anthropic", "claude-sonnet-4-6", "Installed OpenCode reply."],
 	]) {
 		const outcome = await post(worker, `/${name}`, {
@@ -134,6 +139,7 @@ try {
 			modelId,
 			system: null,
 			text: "Confirm the installed harness responds.",
+			...(name === "deepseek-custody" ? { modelCredentialId: "customer-vault/model-key" } : {}),
 			systemContext: hostWorkspacePrompt,
 			unpublishedOperationIds: [],
 		})
@@ -160,6 +166,17 @@ try {
 		systemContext: hostWorkspacePrompt,
 		unpublishedOperationIds: [],
 	}
+	assert.equal(custodiedDeepSeekRequests, 1)
+	assert.deepEqual(await post(worker, "/deepseek-custody/revoke", {}), { ok: true })
+	await worker.dispose()
+	worker = startWorker()
+	const refused = await post(worker, "/deepseek-custody", {
+		...deepSeekTurn,
+		modelCredentialId: "customer-vault/model-key",
+	})
+	assert.equal(refused.error?.error_type, "model_credential_unavailable", JSON.stringify(refused))
+	assert.equal(custodiedDeepSeekRequests, 1)
+
 	const incompatible = { ...deepSeekTurn, modelId: "deepseek-v4-pro" }
 	const requestsBeforeChange = deepSeekRequests
 	for (const storage of ["warm", "restarted", "legacy"]) {
