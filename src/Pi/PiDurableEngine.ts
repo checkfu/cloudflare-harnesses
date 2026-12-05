@@ -631,11 +631,12 @@ const admitPiTurnUnderWay = (
 	const operationId = request.operationId
 	const system = request.systemContext
 	const agent: AgentChange = {
-		...(request.repliesOnly === true
-			? { tools: [] }
-			: request.builtins === undefined
-				? {}
-				: { tools: builtinFilter(disabledBuiltinTools(request.builtins)) }),
+		tools:
+			request.repliesOnly === true
+				? []
+				: builtinFilter(
+						request.builtins === undefined ? [] : disabledBuiltinTools(request.builtins),
+					),
 		model: { provider: request.provider, modelId: request.modelId },
 		thinkingLevel: turnThinkingLevel(
 			request.effort,

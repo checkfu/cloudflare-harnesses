@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest"
 import { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 import { actionsExtension } from "../src/Pi/PiActions.ts"
 import {
+	abortPiDurableTurn,
 	answerPiDurableCall,
 	recoverPiDurableTurn,
 	runPiDurableTurn,
@@ -221,5 +222,83 @@ describe("a built-in that always asks", () => {
 			tool: "bash",
 			permission: "ask",
 		})
+	})
+})
+
+describe("built-in configuration across turns", () => {
+	const session = async (call: (turn: number) => string) => {
+		const { execute, extension } = fixtureTools(["read", "bash", "write"])
+		const registry = createCheckfuRegistry()
+		registry.install(extension)
+		let current: BuiltinTools | undefined
+		const toolOf = (name: string) => builtinToolOf(current, name)
+		registry.install(actionsExtension(toolOf))
+		const seen: Array<ReadonlyArray<string>> = []
+		let turn = 0
+		const models = makeScriptedPiModels(async (model, context) => {
+			seen.push(getCurrentTools(context.messages).map(({ name }) => name))
+			return context.messages.at(-1)?.role === "toolResult"
+				? makeAssistantReply(model, null, "done", 1, 1)
+				: {
+						...makeAssistantReply(model, null, "", 1, 1),
+						content: [{ type: "toolCall", id: `c${turn}`, name: call(turn), arguments: {} }],
+						stopReason: "toolUse",
+					}
+		})
+		const backend = await createInMemoryPiDurableBackend(models, undefined, registry, undefined, {
+			mcpToolOf: toolOf,
+			publishMcp: async (published) => {
+				current = published.builtins
+				return false
+			},
+		})
+		const run = (next: number, builtins?: BuiltinTools) => {
+			turn = next
+			return Effect.runPromise(
+				runPiDurableTurn(backend, {
+					...request,
+					turn: next,
+					operationId: `turn:${next}`,
+					...(builtins === undefined ? {} : { builtins }),
+				}),
+			)
+		}
+		return { backend, execute, seen, run }
+	}
+
+	it("offers a tool disabled last turn again when a turn omits the configuration", async () => {
+		const { backend, execute, seen, run } = await session(() => "read")
+		try {
+			expect(await run(1, { tools: { bash: { enabled: false } } })).toMatchObject({ ok: true })
+			expect(await run(2)).toMatchObject({ ok: true })
+			expect(seen).toEqual([
+				["read", "write"],
+				["read", "write"],
+				["read", "bash", "write"],
+				["read", "bash", "write"],
+			])
+			expect(execute).toHaveBeenCalledTimes(2)
+		} finally {
+			await backend.close()
+		}
+	})
+
+	it("replaces the approval rules with the next turn's configuration", async () => {
+		const { backend, execute, seen, run } = await session(() => "write")
+		try {
+			expect(await run(1, { tools: { write: { policy: "always_ask" } } })).toMatchObject({
+				ok: "paused",
+				calls: [{ name: "write", mcp_server_name: BUILTIN_TOOL_SERVER }],
+			})
+			await Effect.runPromise(abortPiDurableTurn(backend, "turn:1"))
+			expect(await run(2, { tools: { bash: { enabled: false } } })).toMatchObject({
+				ok: true,
+				reply: { text: "done" },
+			})
+			expect(seen.at(-1)).toEqual(["read", "write"])
+			expect(execute).toHaveBeenCalledTimes(1)
+		} finally {
+			await backend.close()
+		}
 	})
 })

@@ -1,6 +1,7 @@
 import { NonEmptyString, PositiveInt } from "@checkfu/sdk/Schemas"
 import * as Schema from "effect/Schema"
 import { CredentialReference } from "../Providers/Credentials.ts"
+import { BuiltinTools } from "../Protocol/BuiltinTools.ts"
 
 export const PiAdmittedExecution = Schema.Struct({
 	turn: PositiveInt,
@@ -12,6 +13,7 @@ export const PiAdmittedExecution = Schema.Struct({
 			provider: NonEmptyString,
 		}),
 	),
+	builtins: Schema.optionalKey(BuiltinTools),
 })
 export type PiAdmittedExecution = typeof PiAdmittedExecution.Type
 
