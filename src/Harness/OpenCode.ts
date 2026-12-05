@@ -102,8 +102,11 @@ export const openOpenCode = async (options: {
 		const boundary = pauses.requestMessageId(request)
 		usage.mark(request, boundary)
 		const operation = openCodeOperationOf(boundary)
-		const system =
-			operation === undefined ? undefined : options.readRequest(operation)?.systemContext
+		const admitted = operation === undefined ? undefined : options.readRequest(operation)
+		if (admitted?.effort !== undefined) {
+			request.options.effort = admitted.effort
+		}
+		const system = admitted?.systemContext
 		if (
 			system !== undefined &&
 			system !== "" &&
