@@ -171,6 +171,7 @@
 		"src/Protocol/Native.ts",
 		"src/Protocol/CustomHarness.ts",
 		"src/Protocol/Network.ts",
+		"src/Protocol/Pricing.ts",
 		"src/Protocol/TextBounds.ts"
 	],
 	"engines": {

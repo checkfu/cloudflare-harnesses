@@ -1,7 +1,8 @@
 import * as BigDecimal from "effect/BigDecimal"
+import type { ModelRequestCost } from "@checkfu/sdk/Schemas"
 import type { ModelPriceEvidence } from "../Providers/Runtime.ts"
 import { MAX_QUERY_INTEGER } from "../Protocol/Limits.ts"
-import type { ModelPricingSnapshot, ModelRequestCost } from "../Protocol/Pricing.ts"
+import type { ModelPricingSnapshot } from "../Protocol/Pricing.ts"
 import type { Api, Model, Usage } from "@earendil-works/pi-ai"
 
 const validPrice = (value: number) => Number.isFinite(value) && value >= 0

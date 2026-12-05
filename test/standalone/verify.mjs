@@ -6,7 +6,9 @@ import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/harnesses"
 import { HarnessTurnRequest as hostTurnRequest } from "@checkfu/harnesses/session-protocol"
 import { harnessStorageManifest } from "@checkfu/harnesses/storage-manifest"
+import { ModelPricingSnapshot } from "@checkfu/harnesses/usage"
 import { harnessWorkerdPlugins } from "@checkfu/harnesses/workerd"
+import * as Schema from "effect/Schema"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
 import { modelResponse } from "./messages.mjs"
@@ -151,6 +153,12 @@ try {
 			await worker.dispatchFetch(`http://standalone.test/${name}/receipt`)
 		).json()
 		assert.equal(receipt.admission.provider, provider)
+		assert.deepEqual(
+			Schema.decodeUnknownSync(Schema.fromJsonString(ModelPricingSnapshot))(
+				receipt.admission.pricing_json,
+			),
+			JSON.parse(receipt.admission.pricing_json),
+		)
 		assert.equal(receipt.settlement.request_id, receipt.admission.request_id)
 		assert.equal(receipt.settlement.input_tokens, 19)
 		assert.equal(receipt.settlement.output_tokens, 7)
