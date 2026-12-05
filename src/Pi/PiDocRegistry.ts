@@ -65,7 +65,11 @@ export const SettledUsage = defineDocFamily<SettledUsageState, SettledUsageState
 	initial: (usage: SettledUsageState): SettledUsageState => ({ ...usage }),
 })
 
-const PausedUsageState = Schema.Struct({ usage: ModelUsage, watermark: UsageCounters })
+const PausedUsageState = Schema.Struct({
+	usage: ModelUsage,
+	watermark: UsageCounters,
+	reportedTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+})
 type PausedUsageState = typeof PausedUsageState.Type
 
 export const PausedUsage = defineDocFamily<PausedUsageState, PausedUsageState>({
