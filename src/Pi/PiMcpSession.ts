@@ -164,6 +164,7 @@ export interface VaultMcpRemote {
 		request: ApiRequest,
 		callId: string,
 		expectedAuthorization?: string,
+		responseLimit?: number,
 	) => Promise<Schema.Json>
 }
 
