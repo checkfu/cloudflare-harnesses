@@ -1,4 +1,7 @@
-import { isLocalOrPrivateHost } from "../Protocol/Network.ts"
+import { OpenApiBaseUrl } from "@checkfu/sdk/Schemas"
+import * as Schema from "effect/Schema"
+
+export const isOpenApiBaseUrl = Schema.is(OpenApiBaseUrl)
 
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/u
 
@@ -8,10 +11,10 @@ export const publicDocumentHost = (url: string): boolean => {
 	}
 	const host = new URL(url).hostname.toLowerCase().replace(/\.+$/u, "")
 	return (
-		!isLocalOrPrivateHost(host) &&
 		!host.startsWith("[") &&
 		!IPV4.test(host) &&
-		host !== "metadata.azure.com"
+		host !== "metadata.azure.com" &&
+		isOpenApiBaseUrl(`https://${host}/`)
 	)
 }
 
