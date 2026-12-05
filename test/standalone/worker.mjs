@@ -43,7 +43,7 @@ const customStep = async (input, init) => {
 		return new Response(null, { status: 401 })
 	}
 	const step = decodeRequest(await request.json())
-	if (step.effort !== "low") {
+	if (!("effort" in step) || step.effort !== "low") {
 		return new Response(null, { status: 422 })
 	}
 	if (
