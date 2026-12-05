@@ -46,6 +46,7 @@ await it(
 			const request = {
 				cwd,
 				model: "gpt-5.4",
+				effort: "high" as const,
 				instructions: "Use the Checkfu order lookup tool.",
 				input,
 				history: [
@@ -102,9 +103,16 @@ await it(
 				...request,
 				history: [...request.history, { role: "assistant", text: reply.text }],
 				input: "Confirm it.",
+				effort: "low",
 				results: [],
 			})
 			assert.deepEqual(followup, { type: "reply", text: "The receipt was confirmed." })
+			assert.deepEqual(
+				provider.requests.map(
+					({ body }) => (body.reasoning as { effort?: string } | undefined)?.effort,
+				),
+				["high", "high", "low"],
+			)
 			const prior = provider.requests[2]?.assistantTexts ?? []
 			assert.equal(prior.filter((message) => message === finalText).length, 1)
 			assert.equal(

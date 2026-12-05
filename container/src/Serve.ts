@@ -81,6 +81,7 @@ const runStep = (step: NativeStepRequest, signal: AbortSignal): Promise<NativeSt
 	const common = {
 		cwd,
 		model: step.model,
+		...(step.effort === undefined ? {} : { effort: step.effort }),
 		instructions: step.instructions,
 		sessionId: step.nativeSession,
 		relay,

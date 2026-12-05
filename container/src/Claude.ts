@@ -10,6 +10,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -38,6 +39,7 @@ const processFailure = (error: unknown): NativeFailureReason | undefined => {
 export interface ClaudeStepRequest {
 	readonly cwd: string
 	readonly model: string
+	readonly effort?: AgentEffort
 	readonly instructions: string
 	readonly sessionId: string
 	readonly resume: boolean
@@ -71,8 +73,18 @@ export type ClaudeStepResult =
 	  }
 
 export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeStepResult> => {
-	const { cwd, model, instructions, sessionId, resume, relay, toolAliases, transcript, signal } =
-		request
+	const {
+		cwd,
+		model,
+		effort,
+		instructions,
+		sessionId,
+		resume,
+		relay,
+		toolAliases,
+		transcript,
+		signal,
+	} = request
 	signal.throwIfAborted()
 	// A deferred resume has no new user message. Keep stdin open for the SDK
 	// to answer hook requests while Claude restores the earlier turn.
@@ -132,6 +144,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 			cwd,
 			...(resume ? { resume: sessionId } : { sessionId }),
 			model,
+			...(effort === undefined ? {} : { effort }),
 			systemPrompt: instructions,
 			verbatimPrompts: true,
 			settingSources: [],

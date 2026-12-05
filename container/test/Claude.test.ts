@@ -159,6 +159,7 @@ await it(
 				}
 				assert.equal(path, "/v1/messages")
 				assert.equal(body["model"], model)
+				assert.equal((body["output_config"] as { effort?: string } | undefined)?.effort, "low")
 				assert.ok(raw.includes(nativeTool))
 				const step = providerRequests.length
 				assert.equal(replayed.length, step)
@@ -181,6 +182,7 @@ await it(
 			const request = {
 				cwd,
 				model,
+				effort: "low" as const,
 				instructions: "Use the admitted Checkfu receipt tool.",
 				sessionId,
 				relay: { origin: `http://127.0.0.1:${address.port}`, token },
