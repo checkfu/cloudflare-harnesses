@@ -6,8 +6,8 @@
 	"no_bundle": true,
 	"build": { "command": "node build.mjs", "watch_dir": "src" },
 	"durable_objects": {
-		"bindings": [{ "name": "SESSIONS", "class_name": "Session" }],
+		"bindings": [{ "name": "SESSIONS", "class_name": "Session" }]
 	},
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Session"] }],
-	"vars": { "MODEL_ID": "claude-sonnet-4-6" },
+	"vars": { "MODEL_ID": "claude-sonnet-4-6" }
 }

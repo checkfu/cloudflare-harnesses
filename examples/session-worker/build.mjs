@@ -4,7 +4,7 @@ import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { harnessWorkerdPlugins } from "@checkfu/harnesses/workerd"
 import { rolldown } from "rolldown"
 
-const config = JSON.parse(readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8"))
+const config = JSON.parse(readFileSync(new URL("./wrangler.json", import.meta.url), "utf8"))
 const bundle = await rolldown({
 	input: fileURLToPath(new URL("./src/worker.mjs", import.meta.url)),
 	plugins: [

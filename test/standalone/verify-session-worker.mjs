@@ -19,7 +19,7 @@ export const verifySessionWorker = async () => {
 			recursive: true,
 		})
 		execFileSync(process.execPath, ["build.mjs"], { cwd: directory, stdio: "inherit" })
-		const config = JSON.parse(await readFile(join(directory, "wrangler.jsonc"), "utf8"))
+		const config = JSON.parse(await readFile(join(directory, "wrangler.json"), "utf8"))
 		const prompts = []
 		const providerErrors = []
 		const start = () =>
