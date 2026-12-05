@@ -28,6 +28,8 @@ Use `/storage-manifest` to include the runtime’s storage shapes in your deploy
 
 ## Run checks
 
+For host tests, import scripted models and an in-memory Pi backend from `@checkfu/harnesses/testing/pi`.
+
 Use Node 24 and the Bun version in `package.json`.
 
 ```sh

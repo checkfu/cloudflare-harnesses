@@ -79,6 +79,10 @@
 			"types": "./dist/Harness/Native/NativeContainer.d.ts",
 			"import": "./dist/Harness/Native/NativeContainer.js"
 		},
+		"./testing/pi": {
+			"types": "./dist/Testing/Pi.d.ts",
+			"import": "./dist/Testing/Pi.js"
+		},
 		"./mcp-client": {
 			"types": "./dist/Pi/PiMcpCaller.d.ts",
 			"import": "./dist/Pi/PiMcpCaller.js"
