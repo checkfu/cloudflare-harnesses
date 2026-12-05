@@ -1,3 +1,4 @@
+import { AgentEffort } from "../Protocol/ModelEffort.ts"
 import { PublishedTurn } from "../Protocol/PublishedTurn.ts"
 import {
 	EnvironmentNetworking,
@@ -26,8 +27,7 @@ export const McpTurn = Schema.Struct({
 })
 export type McpTurn = typeof McpTurn.Type
 
-export const AgentEffort = Schema.Literals(["low", "medium", "high", "xhigh", "max"])
-export type AgentEffort = typeof AgentEffort.Type
+export { AgentEffort } from "../Protocol/ModelEffort.ts"
 
 /** Use one operation ID per numbered turn and reuse it when retrying that turn. */
 export const HarnessTurnRequest = Schema.Struct({

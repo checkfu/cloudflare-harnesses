@@ -1,4 +1,5 @@
 import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
+import { AgentEffort } from "./ModelEffort.ts"
 import * as Schema from "effect/Schema"
 
 export const NATIVE_HARNESS_PORT = 8080
@@ -88,10 +89,15 @@ export type VendorStepRequest = typeof VendorStepRequest.Type
 
 export const NativeStepRequest = Schema.Union([
 	VendorStepRequest,
-	Schema.Struct({ ...NativeStepFields, harness: Schema.Literal("codex") }),
+	Schema.Struct({
+		...NativeStepFields,
+		harness: Schema.Literal("codex"),
+		effort: Schema.optionalKey(AgentEffort),
+	}),
 	Schema.Struct({
 		...NativeStepFields,
 		harness: Schema.Literal("claude-code"),
+		effort: Schema.optionalKey(AgentEffort),
 		nativeSession: Schema.String.check(Schema.isUUID()),
 	}),
 ])

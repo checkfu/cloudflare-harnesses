@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { nativeToolAliases } from "../../src/Protocol/Native.ts"
+import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
 
 const provider = "checkfu"
 const routeToken = "CHECKFU_CODEX_ROUTE_TOKEN"
@@ -32,6 +33,7 @@ const decodeThread = Schema.decodeUnknownSync(
 export interface CodexStepRequest {
 	readonly cwd: string
 	readonly model: string
+	readonly effort?: AgentEffort
 	readonly instructions: string
 	readonly input: string
 	readonly history: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }>
@@ -95,7 +97,7 @@ const historyItems = (
 }
 
 export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStepResult> => {
-	const { model, instructions, tools, relay, signal, results } = request
+	const { model, effort, instructions, tools, relay, signal, results } = request
 	signal.throwIfAborted()
 	const cwd = await realpath(request.cwd)
 	const configDir = await mkdtemp(join(tmpdir(), "checkfu-codex-"))
@@ -255,6 +257,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		const started = await native.turnStart(
 			{
 				threadId,
+				...(effort === undefined ? {} : { effort }),
 				input: [
 					{
 						type: "text",

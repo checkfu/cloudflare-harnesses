@@ -99,8 +99,11 @@ export const openNativeHarness = (options: {
 			exchange: async (prompt, turn, signal, segment) => {
 				await options.relay.recoverUsage()
 				signal.throwIfAborted()
+				const effort =
+					options.harness === "codex" || options.harness === "claude-code" ? turn.effort : undefined
 				const common = {
 					turn: turn.turn,
+					...(effort === undefined ? {} : { effort }),
 					model:
 						options.binding.format === "chat-completions" ? options.binding.model : prompt.model,
 					instructions: [prompt.system, prompt.system_context].filter(Boolean).join("\n\n"),

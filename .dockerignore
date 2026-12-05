@@ -12,4 +12,5 @@ src/*
 !src/Protocol/
 src/Protocol/*
 !src/Protocol/Limits.ts
+!src/Protocol/ModelEffort.ts
 !src/Protocol/Native.ts
