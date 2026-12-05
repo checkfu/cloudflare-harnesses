@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema"
-import { HarnessPauseRow, ReportedTools } from "../Harness/AlternateTurns.ts"
+import { HarnessPauseRow, ModelBinding, ReportedTools } from "../Harness/AlternateTurns.ts"
 import { HarnessActionRow } from "../Harness/ToolActions.ts"
-import { HarnessSettledTurn } from "../Harness/TurnContract.ts"
+import { HarnessSettledTurn, HarnessTurnRequest } from "../Harness/TurnContract.ts"
 import { PiAdmittedExecution } from "../Pi/Admission.ts"
 import { ActionMemo } from "../Pi/PiActions.ts"
 import { CHECKFU_PI_DOCS } from "../Pi/PiDocRegistry.ts"
@@ -20,6 +20,7 @@ export interface HarnessStorageShape {
 const harnessRecords = {
 	action: HarnessActionRow,
 	"mcp-catalog": McpCatalogEntry,
+	"model-binding": ModelBinding,
 	"pi-action-memo": ActionMemo,
 	"pi-admitted-execution": PiAdmittedExecution,
 	outcome: HarnessSettledTurn,
@@ -27,6 +28,7 @@ const harnessRecords = {
 	"pause-usage": ModelUsage,
 	"reported-tools": ReportedTools,
 	"tool-slot": PositiveInt,
+	"turn-request": HarnessTurnRequest,
 } as const
 
 /** Shapes tracked by host deployment compatibility checks. IDs are retained across releases. */

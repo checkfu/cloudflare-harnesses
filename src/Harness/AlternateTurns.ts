@@ -40,7 +40,7 @@ const readOutcome = readHarnessRecord(HarnessSettledTurn)
 const readUsage = readHarnessRecord(ModelUsage)
 export const ReportedTools = Schema.Array(Schema.String)
 const readReported = readHarnessRecord(ReportedTools)
-const ModelBinding = Schema.Struct({
+export const ModelBinding = Schema.Struct({
 	provider: HarnessTurnRequest.fields.provider,
 	modelId: HarnessTurnRequest.fields.modelId,
 	modelCredentialId: HarnessTurnRequest.fields.modelCredentialId,

@@ -1,4 +1,4 @@
-import { canonicalJson } from "../../Protocol/CanonicalJson.ts"
+import * as Equal from "effect/Equal"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
 import {
 	antigravityFunctionPrefix,
@@ -126,7 +126,7 @@ const mcp = async (request: Request, lease: Lease, current: () => boolean) => {
 			!isCall(params) ||
 			!lease.tools.some(({ alias, name }) => alias === params.name && name === result.name) ||
 			params._meta["claudecode/toolUseId"] !== result.id ||
-			canonicalJson(result.arguments) !== canonicalJson(params.arguments ?? {})
+			!Equal.equals(result.arguments, params.arguments ?? {})
 		) {
 			throw new ProtocolError(ProtocolErrorCode.InvalidParams, "No retained result for this call")
 		}
