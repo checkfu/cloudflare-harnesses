@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite"
 import { getCurrentTools } from "@earendil-works/pi-ai"
 import * as Effect from "effect/Effect"
 import { describe, expect, it, vi } from "vitest"
@@ -21,7 +22,10 @@ import {
 	reportPauseMeasurement,
 	waitForPauseProbe,
 } from "./helpers/PiPauseProbe.ts"
+import { turnCallLog } from "../src/Pi/PiTurnCalls.ts"
+import { MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
 import { toolUseOf } from "../src/Protocol/ToolEventBounds.ts"
+import { sqliteExecutor } from "./fixtures/SqliteExecutor.ts"
 
 it.each([false, true])(
 	"filters advertised and executable tools when repliesOnly is %s",
@@ -798,6 +802,101 @@ describe("an operation that waits on a custom tool", () => {
 			expect(await abortOperation(guarded, "turn:1")).toBe(true)
 			const settled = await Effect.runPromise(recoverPiDurableTurn(backend, "turn:1"))
 			expect(settled).toMatchObject({ ok: false, error: { _tag: "TurnInterrupted" } })
+		} finally {
+			await backend.close()
+		}
+	})
+})
+
+describe("a turn whose calls wait past its limit", () => {
+	const lookup = {
+		type: "custom" as const,
+		name: "lookup_order",
+		description: "Looks an order up",
+		input_schema: { type: "object", properties: { order: { type: "integer" } } },
+	}
+	const asked = MAX_TOOL_CALLS_PER_TURN + 3
+	const seen: Array<string> = []
+	const models = makeScriptedPiModels(async (model, context) => {
+		const results = context.messages.filter((message) => message.role === "toolResult")
+		if (results.length > 0) {
+			seen.splice(
+				0,
+				seen.length,
+				...results.map((message) =>
+					message.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+				),
+			)
+			return makeAssistantReply(model, null, "done", 1, 1)
+		}
+		return {
+			...makeAssistantReply(model, null, "", 2, 1),
+			content: Array.from({ length: asked }, (_, order) => ({
+				type: "toolCall" as const,
+				id: `c${order}`,
+				name: "lookup_order",
+				arguments: { order },
+			})),
+			stopReason: "toolUse",
+		}
+	})
+
+	it("refuses the calls no place is left for before they park, and publishes a result for every call that waited", async () => {
+		using db = new DatabaseSync(":memory:")
+		const log = turnCallLog(sqliteExecutor(db))
+		const calls = log(1)
+		const registry = createCheckfuRegistry()
+		registry.install(customToolsExtension([lookup]))
+		registry.install(
+			actionsExtension(
+				() => undefined,
+				calls,
+				(name) => name === lookup.name,
+			),
+		)
+		const backend = await createInMemoryPiDurableBackend(models, undefined, registry, undefined, {
+			turnCalls: log,
+		})
+		try {
+			const paused = await Effect.runPromise(
+				runPiDurableTurn(backend, {
+					operationId: "turn:1",
+					unpublishedOperationIds: [],
+					turn: 1,
+					provider: "openai" as const,
+					modelId: "gpt-4o-mini",
+					system: null,
+					text: "look them all up",
+				}),
+			)
+			expect(paused.ok).toBe("paused")
+			const waiting = paused.ok === "paused" ? paused.calls.map((call) => call.tool_use_id) : []
+			expect(waiting).toHaveLength(MAX_TOOL_CALLS_PER_TURN)
+			expect(paused.ok === "paused" ? (paused.tool_events ?? []) : undefined).toEqual([])
+
+			for (const id of waiting) {
+				expect(
+					await Effect.runPromise(
+						answerPiDurableCall(backend, id, { type: "result", text: `r ${id}`, is_error: false }),
+					),
+				).toBe("delivered")
+			}
+			const settled = await Effect.runPromise(recoverPiDurableTurn(backend, "turn:1"))
+			expect(settled).toMatchObject({ ok: true, reply: { text: "done" } })
+			const events = settled !== null && settled.ok === true ? (settled.tool_events ?? []) : []
+			expect(events.every((event) => event.type === "tool_result")).toBe(true)
+			expect(events.map((event) => event.tool_use_id).toSorted()).toEqual(waiting.toSorted())
+			expect(seen.filter((text) => text.includes("its limit"))).toHaveLength(
+				asked - MAX_TOOL_CALLS_PER_TURN,
+			)
+			expect(seen.filter((text) => text.startsWith("r tu_"))).toHaveLength(MAX_TOOL_CALLS_PER_TURN)
+
+			const next = log(2)
+			expect(next.admit(1)).toBe(true)
+			const late = await Effect.runPromise(recoverPiDurableTurn(backend, "turn:1"))
+			expect(late).toEqual(settled)
+			expect(next.admitted()).toEqual([1])
+			expect(calls.admitted()).toHaveLength(MAX_TOOL_CALLS_PER_TURN)
 		} finally {
 			await backend.close()
 		}
