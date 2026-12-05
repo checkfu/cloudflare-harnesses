@@ -5,10 +5,7 @@ import {
 	makeHarnessSession,
 	staticPiProviderRuntime,
 } from "@checkfu/harnesses"
-import {
-	CUSTOM_HARNESS_STREAM_TYPE,
-	CustomHarnessRequest,
-} from "@checkfu/harnesses/custom-harness"
+import { CUSTOM_HARNESS_STREAM_TYPE, CustomHarnessRequest } from "@checkfu/harnesses/custom-harness"
 import { durableSessionMcp } from "@checkfu/harnesses/mcp"
 import { makeModelUsageRecorder } from "@checkfu/harnesses/usage"
 import * as Effect from "effect/Effect"
@@ -17,6 +14,7 @@ import { modelResponse } from "./messages.mjs"
 
 const endpoint = "https://harness.example.com/step"
 const token = "fixture-service-token"
+const credentialReference = "customer-vault/model-key"
 const decodeRequest = Schema.decodeUnknownSync(CustomHarnessRequest)
 const decodeAnswer = Schema.decodeUnknownSync(
 	Schema.Struct({ id: Schema.String, answer: HarnessActionAnswer }),
@@ -125,6 +123,26 @@ const sessionOptions = (state) => {
 							: undefined,
 				},
 			}
+		case "deepseek-custody":
+			return {
+				...common,
+				harness: "deepseek",
+				providerConfig: { env: {} },
+				modelCredentials: {
+					has: async (id, provider) =>
+						id === credentialReference &&
+						provider === "deepseek" &&
+						state.storage.kv.get("revoked") !== true,
+					fetch: (id, provider) => (input, init) => {
+						if (id !== credentialReference || provider !== "deepseek") {
+							throw new Error("The host received the wrong credential reference.")
+						}
+						const request = new Request(input, init)
+						request.headers.set("x-key-issuer", "standalone-host")
+						return fetch(new Request("https://provider.invalid/v1/messages", request))
+					},
+				},
+			}
 		case "deepseek":
 			return {
 				...common,
@@ -160,6 +178,10 @@ export class Session extends DurableObject {
 				settlement: this.ctx.storage.kv.get("settlement"),
 			})
 		}
+		if (pathname === "/deepseek-custody/revoke") {
+			this.ctx.storage.kv.put("revoked", true)
+			return Response.json({ ok: true })
+		}
 		if (pathname === "/deepseek/restore-legacy-binding") {
 			this.ctx.storage.kv.delete("harness-model-binding")
 			return Response.json({ ok: true })
@@ -184,7 +206,13 @@ export class Session extends DurableObject {
 	}
 }
 
-const durableHarnesses = new Set(["pi", "deepseek", "deepseek-host", "opencode"])
+const durableHarnesses = new Set([
+	"pi",
+	"deepseek",
+	"deepseek-host",
+	"deepseek-custody",
+	"opencode",
+])
 
 /** @type {ExportedHandler<{ SESSIONS: DurableObjectNamespace<Session> }>} */
 export default {

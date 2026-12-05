@@ -1,5 +1,6 @@
-import { NonEmptyString, PositiveInt, ProviderCredentialId } from "@checkfu/sdk/Schemas"
+import { NonEmptyString, PositiveInt } from "@checkfu/sdk/Schemas"
 import * as Schema from "effect/Schema"
+import { CredentialReference } from "../Providers/Credentials.ts"
 
 export const PiAdmittedExecution = Schema.Struct({
 	turn: PositiveInt,
@@ -7,7 +8,7 @@ export const PiAdmittedExecution = Schema.Struct({
 	segment: PositiveInt,
 	modelCredential: Schema.optionalKey(
 		Schema.Struct({
-			id: ProviderCredentialId,
+			id: CredentialReference,
 			provider: NonEmptyString,
 		}),
 	),

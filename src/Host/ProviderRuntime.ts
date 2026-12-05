@@ -1,3 +1,4 @@
+export { CredentialReference, type ProviderCredentials } from "../Providers/Credentials.ts"
 export {
 	buildPiProvider,
 	createWireFormatStreams,
