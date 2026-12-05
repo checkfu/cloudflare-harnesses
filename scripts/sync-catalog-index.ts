@@ -5,7 +5,7 @@
  * Run with: `bun scripts/sync-catalog-index.ts`
  */
 
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import type { Api, Model } from "@earendil-works/pi-ai"
 import { hasApi } from "@earendil-works/pi-ai/models"
@@ -37,6 +37,9 @@ import {
 import type { WireFormat } from "../src/Providers/Types.ts"
 
 const ROOT_DIR = resolve(import.meta.dirname, "..")
+const catalogPackage: { readonly name: string; readonly version: string } = JSON.parse(
+	readFileSync(new URL("../package.json", import.meta.resolve("@earendil-works/pi-ai")), "utf8"),
+)
 
 const formatInt = (value: number): string => {
 	const raw = String(value)
@@ -335,6 +338,8 @@ const catalogIndexSource = `/**
  */
 
 import type { WireFormat } from "./Types.ts"
+
+export const PI_CATALOG_SOURCE = ${JSON.stringify(`${catalogPackage.name}@${catalogPackage.version}`)}
 
 export interface CatalogIndexEntry {
 	readonly id: string
