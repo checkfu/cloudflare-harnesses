@@ -107,6 +107,17 @@ const withToolContent = (
 	return [...messages, { role: "user", content }]
 }
 
+const chatReasoning = (binding: NativeChatBinding, effort: AgentEffort | undefined) => {
+	if (effort === undefined) return {}
+	if (binding.provider === "openrouter" || binding.endpoint.origin === "https://ai-gateway.vercel.sh") {
+		return { reasoning: { effort } }
+	}
+	if (binding.provider === "cloudflare-ai-gateway" || binding.provider === "cloudflare-workers-ai") {
+		return { reasoning_effort: effort === "xhigh" || effort === "max" ? "high" : effort }
+	}
+	return {}
+}
+
 export const makeNativeChat = (
 	binding: NativeChatBinding,
 	scope: NativeModelScope,
@@ -146,9 +157,7 @@ export const makeNativeChat = (
 			messages: withToolContent(messages, scope.toolContent),
 			stream: true,
 			stream_options: { include_usage: true },
-			...(binding.provider === "openrouter" && effort !== undefined
-				? { reasoning: { effort } }
-				: {}),
+			...chatReasoning(binding, effort),
 			...(max_completion_tokens === undefined ? {} : { max_completion_tokens }),
 			...(allowedTools === undefined || allowedTools.length === 0
 				? {}

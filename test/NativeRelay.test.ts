@@ -30,7 +30,7 @@ const memoryKv = () => {
 	}
 }
 
-it.each([
+const streamEndings = [
 	"marker",
 	"terminal EOF",
 	"early EOF",
@@ -40,9 +40,51 @@ it.each([
 	"provider error",
 	"delta after stop",
 	"malformed final choice",
+] as const
+const providerEndpoint = "https://provider.test/v1/chat/completions"
+
+it.each([
+	...streamEndings.map((ending) => ({
+		description: ending,
+		ending,
+		provider: "openrouter",
+		endpoint: providerEndpoint,
+		...(ending === "marker" ? { effort: "low" as const } : {}),
+		expected: ending === "marker" ? { reasoning: { effort: "low" } } : {},
+	})),
+	...([
+		{
+			description: "Cloudflare AI Gateway",
+			provider: "cloudflare-ai-gateway",
+			endpoint: providerEndpoint,
+			effort: "xhigh",
+			expected: { reasoning_effort: "high" },
+		},
+		{
+			description: "Cloudflare Workers AI",
+			provider: "cloudflare-workers-ai",
+			endpoint: providerEndpoint,
+			effort: "medium",
+			expected: { reasoning_effort: "medium" },
+		},
+		{
+			description: "Vercel AI Gateway",
+			provider: "configured-gateway",
+			endpoint: "https://ai-gateway.vercel.sh/v1/chat/completions",
+			effort: "max",
+			expected: { reasoning: { effort: "max" } },
+		},
+		{
+			description: "another compatible gateway",
+			provider: "configured-gateway",
+			endpoint: providerEndpoint,
+			effort: "low",
+			expected: {},
+		},
+	] as const).map((route) => ({ ...route, ending: "marker" as const })),
 ] as const)(
-	"matches the native reply preview only after a complete Chat Completions stream (%s)",
-	async (ending) => {
+	"matches the native reply preview only after a complete Chat Completions stream ($description)",
+	async ({ ending, provider, endpoint, ...route }) => {
 		const session = "sess_00000000000000000000000000000000"
 		const startedAt = 1000
 		const signal = AbortSignal.timeout(10_000)
@@ -100,7 +142,7 @@ it.each([
 				harness: "grok-build",
 				turn: 1,
 				model,
-				...(ending === "marker" ? { effort: "low" as const } : {}),
+				...("effort" in route ? { effort: route.effort } : {}),
 				instructions: "",
 				input: "Reply.",
 				history: [],
@@ -110,13 +152,13 @@ it.each([
 			storedSession: undefined,
 			binding: {
 				format: "chat-completions",
-				provider: "openrouter",
+				provider,
 				model,
-				endpoint: new URL("https://provider.test/v1/chat/completions"),
+				endpoint: new URL(endpoint),
 				headers: {},
 				fetch: fetchUpstream,
 			},
-			pricing: providerModelPrice("openrouter", model),
+			pricing: providerModelPrice(provider, model),
 			signal,
 			observed: () => {},
 			startPreview: () => previews.response("turn:1", startedAt),
@@ -130,6 +172,7 @@ it.each([
 						model,
 						messages: [{ role: "user", content: "Reply." }],
 						reasoning: { effort: "max" },
+						reasoning_effort: "low",
 						stream: true,
 					}),
 				}),
@@ -139,9 +182,8 @@ it.each([
 			expect(result.status).toBe(200)
 			const body = fetchUpstream.mock.calls[0]?.[1]?.body
 			assert(typeof body === "string")
-			expect(JSON.parse(body).reasoning).toEqual(
-				ending === "marker" ? { effort: "low" } : undefined,
-			)
+			const { reasoning, reasoning_effort } = JSON.parse(body)
+			expect({ reasoning, reasoning_effort }).toEqual(route.expected)
 			if (ending === "partial frame") {
 				await expect(result.text()).rejects.toThrow("partial stream frame")
 			} else {
