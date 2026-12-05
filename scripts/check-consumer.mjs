@@ -13,20 +13,10 @@ try {
 		["install", "--ignore-scripts", "--no-audit", "--no-fund", spec.endsWith(".tgz") ? resolve(spec) : spec],
 		{ cwd: consumer, stdio: "inherit" },
 	)
-	execFileSync(
-		process.execPath,
-		[resolve(import.meta.dirname, "../node_modules/typescript/bin/tsc"), "--project", "tsconfig.json"],
-		{ cwd: consumer, stdio: "inherit" },
-	)
-	execFileSync(
-		process.execPath,
-		[
-			resolve(import.meta.dirname, "../node_modules/typescript/bin/tsc"),
-			"--project",
-			"tsconfig.imported-state.json",
-		],
-		{ cwd: consumer, stdio: "inherit" },
-	)
+	const tsc = resolve(import.meta.dirname, "../node_modules/typescript/bin/tsc")
+	for (const project of ["tsconfig.json", "tsconfig.imported-state.json"]) {
+		execFileSync(process.execPath, [tsc, "--project", project], { cwd: consumer, stdio: "inherit" })
+	}
 	execFileSync(process.execPath, ["verify.mjs"], { cwd: consumer, stdio: "inherit" })
 } finally {
 	rmSync(consumer, { force: true, recursive: true })

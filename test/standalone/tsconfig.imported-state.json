@@ -3,5 +3,5 @@
 	"compilerOptions": {
 		"types": []
 	},
-	"files": ["imported-state.mts"]
+	"files": ["imported-state.mjs"]
 }
